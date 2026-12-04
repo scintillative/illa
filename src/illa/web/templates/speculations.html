@@ -1,0 +1,135 @@
+{% extends "base.html" %}
+{% block title %}灼见 · 预测账本{% endblock %}
+{% block content %}
+{% set raw_from = request.url.path ~ ('?' ~ request.url.query if request.url.query else '') %}
+{% set from_param = raw_from | urlencode %}
+<header class="page-head">
+  <div><h1>预测账本</h1></div>
+  <p>区分<strong>实名兜底</strong>与<strong>媒体代匿名担保</strong>，追踪未兑现预测、计划承诺与待实锤爆料，共 <strong>{{ cards|length }}</strong> 组</p>
+</header>
+
+<div class="edge-filter">
+  <a class="{% if active_accountability == 'all' %}is-active{% endif %}" href="/speculations?accountability=all&kind={{ active_kind }}&status={{ active_status }}{% if active_source %}&source={{ active_source|urlencode }}{% endif %}">全部责任类型</a>
+  <a class="{% if active_accountability == 'named' %}is-active{% endif %}" href="/speculations?accountability=named&kind={{ active_kind }}&status={{ active_status }}{% if active_source %}&source={{ active_source|urlencode }}{% endif %}">实名兜底</a>
+  <a class="{% if active_accountability == 'anonymous_backed' %}is-active{% endif %}" href="/speculations?accountability=anonymous_backed&kind={{ active_kind }}&status={{ active_status }}{% if active_source %}&source={{ active_source|urlencode }}{% endif %}">媒体代匿名担保</a>
+</div>
+
+<div class="edge-filter" style="margin-top:-8px;">
+  <a class="{% if active_status == 'open' %}is-active{% endif %}" href="/speculations?accountability={{ active_accountability }}&kind={{ active_kind }}&status=open{% if active_source %}&source={{ active_source|urlencode }}{% endif %}">追踪中</a>
+  <a class="{% if active_status == 'verified' %}is-active{% endif %}" href="/speculations?accountability={{ active_accountability }}&kind={{ active_kind }}&status=verified{% if active_source %}&source={{ active_source|urlencode }}{% endif %}">已应验</a>
+  <a class="{% if active_status == 'refuted' %}is-active{% endif %}" href="/speculations?accountability={{ active_accountability }}&kind={{ active_kind }}&status=refuted{% if active_source %}&source={{ active_source|urlencode }}{% endif %}">已落空</a>
+  <a class="{% if active_status == 'cancelled' %}is-active{% endif %}" href="/speculations?accountability={{ active_accountability }}&kind={{ active_kind }}&status=cancelled{% if active_source %}&source={{ active_source|urlencode }}{% endif %}">已取消</a>
+  <a class="{% if active_status == 'all' %}is-active{% endif %}" href="/speculations?accountability={{ active_accountability }}&kind={{ active_kind }}&status=all{% if active_source %}&source={{ active_source|urlencode }}{% endif %}">全部状态</a>
+
+  <form method="get" action="/speculations" style="display:inline-flex;align-items:center;gap:6px;margin-left:auto;flex-wrap:wrap;">
+    <input type="hidden" name="accountability" value="{{ active_accountability }}">
+    <input type="hidden" name="status" value="{{ active_status }}">
+    <select name="kind" aria-label="按类型筛选" class="filter-select">
+      <option value="all" {% if active_kind == 'all' %}selected{% endif %}>全部性质</option>
+      <option value="forecast" {% if active_kind == 'forecast' %}selected{% endif %}>趋势预测</option>
+      <option value="commitment" {% if active_kind == 'commitment' %}selected{% endif %}>承诺与计划</option>
+      <option value="rumor" {% if active_kind == 'rumor' %}selected{% endif %}>爆料与传闻</option>
+    </select>
+    {% if sources %}
+    <select name="source" aria-label="按来源筛选" class="filter-select">
+      <option value="">全部来源</option>
+      {% for s in sources %}
+      <option value="{{ s.id }}" {% if active_source == s.id %}selected{% endif %}>{{ s.name }}</option>
+      {% endfor %}
+    </select>
+    {% endif %}
+    <button type="submit" class="action-btn action-btn--sm">筛选</button>
+  </form>
+</div>
+
+<div class="stream">
+  {% for card in cards %}
+  <article class="event-card">
+    <div class="edge-card__meta">
+      {% if card.accountability_type == 'named' %}
+      <span class="badge badge--1st">{{ label_spec_accountability(card.accountability_type) }}</span>
+      {% else %}
+      <span class="badge badge--anon">{{ label_spec_accountability(card.accountability_type) }}</span>
+      {% endif %}
+      <span class="badge">{{ label_spec_kind(card.kind) }}</span>
+      <span class="badge {% if card.status == 'verified' %}badge--ok{% elif card.status == 'refuted' %}badge--conflict{% endif %}">{{ label_spec_status(card.status) }}</span>
+      {% if card.target_timeframe and card.target_timeframe != '未明确' %}
+      <span class="badge">窗口：{{ card.target_timeframe }}</span>
+      {% endif %}
+      <span class="entry__time">{{ card.effective_at[:10] }}</span>
+    </div>
+
+    <div class="spec-chain">
+      <strong>兜底：{{ card.backer }}</strong>
+      {% if card.accountability_type == 'anonymous_backed' and card.anonymous_source_desc %}
+      <span class="spec-chain__anon">（代“{{ card.anonymous_source_desc }}”担保）</span>
+      {% endif %}
+      <span class="spec-chain__sep">·</span>
+      {% if card.relayers %}
+      <span class="spec-chain__relay">转述链：{{ card.relayers | join(' → ') }}</span>
+      {% else %}
+      <span class="spec-chain__relay">{% if card.accountability_type == 'named' %}一手直发{% else %}首发担保{% endif %}</span>
+      {% endif %}
+    </div>
+
+    <h2 class="edge-card__focus" style="margin-top:6px;">{{ card.prediction }}</h2>
+
+    {% if card.verification_criteria %}
+    <p class="event-card__sum"><strong>核验标准：</strong>{{ card.verification_criteria }}</p>
+    {% endif %}
+
+    {% if card.verdict_note %}
+    <div class="event-card__verdict"><strong>人工核验备注：</strong>{{ card.verdict_note }}</div>
+    {% endif %}
+
+    <div class="spec-sources">
+      {% for src in card.sources %}
+      <a class="spec-source-link" href="/article/{{ src.article_id }}?from={{ from_param }}">[{{ src.source_name or '报道' }}] {{ src.article_title[:48] }}</a>
+      {% endfor %}
+    </div>
+
+    {% if not is_public_mode() %}
+    {% set ids_csv = card.spec_ids | join(',') %}
+    <div class="card-actions">
+      <form method="post" action="/speculations/verdict" class="card-actions__inline">
+        <input type="hidden" name="spec_ids" value="{{ ids_csv }}">
+        <input type="hidden" name="from" value="{{ raw_from }}">
+        {% if card.status != 'verified' %}<button type="submit" name="status" value="verified" class="action-btn action-btn--sm">标为应验</button>{% endif %}
+        {% if card.status != 'refuted' %}<button type="submit" name="status" value="refuted" class="action-btn action-btn--sm action-btn--danger">标为落空</button>{% endif %}
+        {% if card.status != 'cancelled' %}<button type="submit" name="status" value="cancelled" class="action-btn action-btn--sm">标为取消</button>{% endif %}
+        {% if card.status != 'open' %}<button type="submit" name="status" value="open" class="action-btn action-btn--sm">恢复追踪</button>{% endif %}
+      </form>
+      <details class="card-actions__note">
+        <summary>写备注</summary>
+        <form method="post" action="/speculations/verdict" class="verdict-form">
+          <input type="hidden" name="spec_ids" value="{{ ids_csv }}">
+          <input type="hidden" name="from" value="{{ raw_from }}">
+          <select name="status" class="filter-select" aria-label="选择核验结果">
+            <option value="verified" {% if card.status == 'verified' %}selected{% endif %}>已应验</option>
+            <option value="refuted" {% if card.status == 'refuted' %}selected{% endif %}>已落空</option>
+            <option value="cancelled" {% if card.status == 'cancelled' %}selected{% endif %}>已取消</option>
+            <option value="open" {% if card.status == 'open' %}selected{% endif %}>追踪中</option>
+          </select>
+          <input type="text" name="note" value="{{ card.verdict_note }}" placeholder="简短核验依据或打脸说明" maxlength="300" class="verdict-input">
+          <button type="submit" class="action-btn action-btn--sm">保存</button>
+        </form>
+      </details>
+      <details class="card-actions__confirm" style="margin-left:auto;">
+        <summary>删除误抽</summary>
+        <form method="post" action="/speculations/delete" class="card-actions__inline">
+          <input type="hidden" name="spec_ids" value="{{ ids_csv }}">
+          <input type="hidden" name="from" value="{{ raw_from }}">
+          <button type="submit" class="action-btn action-btn--sm action-btn--danger">确认删除</button>
+        </form>
+      </details>
+    </div>
+    {% endif %}
+  </article>
+  {% else %}
+  <div class="empty-state">
+    <h2>当前筛选条件下暂无预测记录</h2>
+    <p>可运行 <code>illa run plugins</code> 从已抽取文章中提取未兑现预测、计划与爆料。</p>
+  </div>
+  {% endfor %}
+</div>
+{% endblock %}

@@ -1,0 +1,84 @@
+{% macro render_stance(st, from_param) %}
+<div class="edge-quote">
+  <strong>
+    {% if st.is_firsthand %}
+      <a href="/article/{{ st.article_id }}?from={{ from_param }}">{{ st.speaker or st.source_name }}</a>（官方一手）
+    {% elif st.speaker and not st.speaker_matches_source %}
+      {{ st.speaker }}（据 <a href="/article/{{ st.article_id }}?from={{ from_param }}">{{ st.source_name }}</a>{% if st.hops >= 2 %} · <span title="传话链：{{ st.chain_text }}" class="hops-tip">经 {{ st.hops }} 层转述</span>{% endif %}）
+    {% else %}
+      <a href="/article/{{ st.article_id }}?from={{ from_param }}">{{ st.source_name }}</a>{% if st.hops >= 2 %}（<span title="传话链：{{ st.chain_text }}" class="hops-tip">经 {{ st.hops }} 层转述</span>）{% endif %}
+    {% endif %}：
+  </strong>{{ st.quote }}
+  {% set safe_ext = safe_http_url(st.article_url) if st.article_url else '' %}
+  {% if st.event_time or st.relay_chain or st.article_title or st.published_at or st.track_record or (st.revisions_count|default(0) > 0) %}
+  <div class="edge-quote__meta">
+    {% if st.event_time %}<span class="edge-quote__time">事件时间：{{ st.event_time }}</span>{% endif %}
+    {% if st.relay_chain %}<span>转引自：{{ st.relay_chain | join(' → ') }}</span>{% endif %}
+    {% if st.article_title %}
+      <span>出处：<a href="/article/{{ st.article_id }}?from={{ from_param }}">{{ st.article_title }}</a>{% if st.published_at %}（{{ st.published_at[:10] }}）{% endif %}</span>
+    {% elif st.published_at %}
+      <span>发布：{{ st.published_at[:10] }}</span>
+    {% endif %}
+    {% if st.revisions_count|default(0) > 0 %}<span class="edge-quote__time">曾改稿 {{ st.revisions_count }} 次</span>{% endif %}
+    {% if st.track_record %}<span>过往预测：{{ st.track_record.verified }} 应验 · {{ st.track_record.refuted }} 落空</span>{% endif %}
+    {% if safe_ext %}<a href="{{ safe_ext }}" target="_blank" rel="noopener noreferrer">原文 ↗</a>{% endif %}
+  </div>
+  {% endif %}
+  {% if st.relayed_by %}
+  <div class="edge-quote__relayed">
+    另有 {% for rb in st.relayed_by %}<a href="/article/{{ rb.article_id }}?from={{ from_param }}">{{ rb.source_name }}</a>{% if not loop.last %}、{% endif %}{% endfor %} 转述此说法
+  </div>
+  {% endif %}
+</div>
+{% endmacro %}
+
+{% macro render_edge_quote(article_id, source_name, speaker, quote, hops, chain, from_param, fallback_label='来源', event_time='', article_title='', published_at='', article_url='', relay_chain=None, speaker_matches_source=False, is_firsthand=False, track_record=None, revisions_count=0) %}
+<div class="edge-quote">
+  <strong>
+    {% if is_firsthand %}
+      <a href="/article/{{ article_id }}?from={{ from_param }}">{{ speaker or source_name or fallback_label }}</a>（官方一手）
+    {% elif speaker and speaker != source_name and not speaker_matches_source %}
+      {{ speaker }}（据 <a href="/article/{{ article_id }}?from={{ from_param }}">{{ source_name or fallback_label }}</a>{% if hops >= 2 %} · <span title="传话链：{{ chain }}" class="hops-tip">经 {{ hops }} 层转述</span>{% endif %}）
+    {% else %}
+      <a href="/article/{{ article_id }}?from={{ from_param }}">{{ source_name or fallback_label }}</a>{% if hops >= 2 %}（<span title="传话链：{{ chain }}" class="hops-tip">经 {{ hops }} 层转述</span>）{% endif %}
+    {% endif %}：
+  </strong>{{ quote }}
+  {% set safe_ext = safe_http_url(article_url) if article_url else '' %}
+  {% if event_time or relay_chain or article_title or published_at or track_record or (revisions_count|default(0) > 0) %}
+  <div class="edge-quote__meta">
+    {% if event_time %}<span class="edge-quote__time">事件时间：{{ event_time }}</span>{% endif %}
+    {% if relay_chain %}<span>转引自：{{ relay_chain | join(' → ') }}</span>{% endif %}
+    {% if article_title %}
+      <span>出处：<a href="/article/{{ article_id }}?from={{ from_param }}">{{ article_title }}</a>{% if published_at %}（{{ published_at[:10] }}）{% endif %}</span>
+    {% elif published_at %}
+      <span>发布：{{ published_at[:10] }}</span>
+    {% endif %}
+    {% if revisions_count|default(0) > 0 %}<span class="edge-quote__time">曾改稿 {{ revisions_count }} 次</span>{% endif %}
+    {% if track_record %}<span>过往预测：{{ track_record.verified }} 应验 · {{ track_record.refuted }} 落空</span>{% endif %}
+    {% if safe_ext %}<a href="{{ safe_ext }}" target="_blank" rel="noopener noreferrer">原文 ↗</a>{% endif %}
+  </div>
+  {% endif %}
+</div>
+{% endmacro %}
+
+{% macro render_edge_actions(edge_ids_csv, locked, from_param, extra_style='') %}
+<div class="card-actions"{% if extra_style %} style="{{ extra_style }}"{% endif %}>
+  <form method="post" action="/edges/action" class="card-actions__inline">
+    <input type="hidden" name="edge_ids" value="{{ edge_ids_csv }}">
+    <input type="hidden" name="from" value="{{ from_param }}">
+    {% if locked %}
+    <button type="submit" name="action" value="unlock" class="action-btn action-btn--sm">取消锁定</button>
+    {% else %}
+    <button type="submit" name="action" value="lock" class="action-btn action-btn--sm">人工确认</button>
+    {% endif %}
+  </form>
+  <details class="card-actions__confirm" style="margin-left:auto;">
+    <summary>否决删除</summary>
+    <form method="post" action="/edges/action" class="card-actions__inline">
+      <input type="hidden" name="edge_ids" value="{{ edge_ids_csv }}">
+      <input type="hidden" name="from" value="{{ from_param }}">
+      <button type="submit" name="action" value="delete" class="action-btn action-btn--sm action-btn--danger">确认删除</button>
+    </form>
+  </details>
+</div>
+{% endmacro %}

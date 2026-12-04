@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}烽火 · {{ heading }}{% endblock %}
+{% block content %}
+{% set return_path = request.url.path ~ (('?' ~ request.url.query) if request.url.query else '') %}
+<header class="page-head">
+  <div>
+    <h1>{{ heading }}</h1>
+  </div>
+  <p><strong>{{ articles|length }}</strong> 条正在呈现</p>
+</header>
+
+<div class="stream" data-stream>
+  {% for a in articles %}
+  <article class="entry {{ 'is-read' if a.is_read else 'is-unread' }}">
+    <div class="entry__content">
+      <div class="entry__meta">
+        <a class="entry__source" href="/source/{{ a.source_id | urlencode }}" title="只看 {{ a.source_name }}">{{ a.source_name }}</a>
+        <span class="entry__time">{{ humanize_time(a.effective_at or a.published_at) }}</span>
+        {% if a.is_starred %}<span class="entry__state entry__state--starred"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9z"/></svg>已收藏</span>{% endif %}
+        {% if a.claims_count|default(0) > 0 %}<span class="entry__state">{{ a.claims_count }} 条事实</span>
+        {% elif a.translate_status == 'succeeded' and a.summary_human %}<span class="entry__state">已提炼</span>
+        {% elif a.translate_status == 'skipped' %}<span class="entry__state entry__state--pending">无正文 · 已跳过</span>
+        {% elif a.translate_status == 'failed' %}<span class="entry__state entry__state--pending">提炼失败</span>
+        {% else %}<span class="entry__state entry__state--pending">待处理</span>{% endif %}
+      </div>
+      <a class="entry__link" href="/article/{{ a.id }}?from={{ return_path | urlencode }}">
+        <span class="entry__node" aria-hidden="true"></span>
+        <h2 class="entry__title">{{ a.title }}</h2>
+        {% if a.summary_human %}<p class="entry__brief"><span>速览</span>{{ a.summary_human }}</p>{% endif %}
+      </a>
+    </div>
+    {% if not a.is_read and not is_public_mode() %}
+    <button type="button" class="entry__read-btn" data-article-id="{{ a.id }}" title="标为已读" aria-label="标为已读">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 13l4 4L19 7"/></svg>
+    </button>
+    {% else %}
+    <span class="entry__action-space" aria-hidden="true"></span>
+    {% endif %}
+  </article>
+  {% else %}
+  <div class="empty-state" data-empty-state>
+    {% if view == 'unread' %}<h2>目前还没有远方传来的消息。</h2>
+    {% elif view == 'starred' %}<h2>还没有收藏内容</h2><p>遇到值得留下的信息，点一下收藏。</p>
+    {% elif view == 'search' %}<h2>没有找到结果</h2><p>试试标题、正文或摘要中的其他关键词。</p>
+    {% elif view == 'source' %}<h2>这个来源还没有文章</h2><p>下次同步后再来看看。</p>
+    {% else %}<h2>烽火还没有内容</h2><p>在命令行执行 <code>illa run all</code> 开始接收。</p>{% endif %}
+  </div>
+  {% endfor %}
+</div>
+{% if page is defined and view in ('unread', 'all', 'starred') %}
+<div style="display:flex;justify-content:space-between;align-items:center;margin:20px 0 6px;font-size:.86rem;color:var(--text-muted);">
+  <div>{% if page > 1 %}<a class="action-btn" href="/{{ view }}?page={{ page - 1 }}">上一页</a>{% endif %}</div>
+  <div>第 {{ page }} 页</div>
+  <div>{% if articles|length >= per_page %}<a class="action-btn" href="/{{ view }}?page={{ page + 1 }}">下一页</a>{% endif %}</div>
+</div>
+{% endif %}
+{% endblock %}

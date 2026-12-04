@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}烽火 · 订阅来源{% endblock %}
+{% block content %}
+<header class="page-head page-head--sources">
+  <div><h1>订阅来源</h1></div>
+  <p>共配置了 {{ feeds|length }} 个信息源，停止订阅的来源会自动归档保留历史记录。</p>
+</header>
+
+<div class="source-list">
+  {% for f in feeds %}
+  <article class="source-card">
+    <div class="source-card__identity">
+      <span class="favicon favicon--large" style="--source-color:{{ favicon_color(f.name) }};">{{ favicon_letter(f.name) }}</span>
+      <div>
+        <h2><a class="source-card__title" href="/source/{{ f.id | urlencode }}">{{ f.name }}</a></h2>
+        {% if f.url %}<a href="{{ safe_http_url(f.url) or '#' }}" target="_blank" rel="noopener">{{ f.url }}</a>{% else %}<a>外部推送</a>{% endif %}
+      </div>
+    </div>
+    <div class="source-card__stats">
+      <span><small>来源性质</small><strong>{{ label_publisher_mode(f.publisher_mode) }}</strong></span>
+      <span><small>事实核验</small><strong>{% if f.intel_enabled is defined and not f.intel_enabled %}仅订阅阅读{% else %}已开启{% endif %}</strong></span>
+      <span><small>抓取方式</small><strong>{{ label_source_kind(f.kind) }}</strong></span>
+      <span><small>状态</small><strong>{{ label_source_status(f.status) }}</strong></span>
+      <span><small>已收录</small><strong>{{ f.article_count }} 篇</strong></span>
+      <span><small>上次同步</small><strong>{% if f.last_fetched_at %}{{ humanize_time(f.last_fetched_at) }}{% else %}尚未{% endif %}</strong></span>
+    </div>
+  </article>
+  {% else %}
+  <div class="empty-state"><h2>还没有订阅来源</h2><p>请编辑 <code>sources.yaml</code> 并执行 <code>illa init</code>。</p></div>
+  {% endfor %}
+</div>
+{% endblock %}

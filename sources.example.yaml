@@ -1,0 +1,64 @@
+# 灼见 (illa) 信源配置真源示例
+# 修改本文件后，运行 `illa run ...` 时会按文件修改时间自动幂等同步进 content.db。
+#
+# publisher_mode 取值说明（影响认识论 is_firsthand 校验）：
+#   - self_published:      自营单主体官方发布（博客/官网，仅陈述自身动作时允许 is_firsthand=1）
+#   - hosted_multi_author: 多作者共创或厂商投稿平台（放行文内明确署名当事方）
+#   - media_or_aggregator: 媒体报道或早报聚合源（is_firsthand 一律压回 0）
+
+# 顶层可选开关：是否默认对所有来源开启事实抽取与跨源核验（默认 true）
+# 若只想对少数重点源开启事实核验、其余仅作 RSS 订阅阅读与翻译，可设为 false 后在单个源下写 intel_enabled: true
+default_intel_enabled: true
+
+sources:
+  - id: simon_willison
+    name: Simon Willison Weblog
+    kind: rss
+    url: https://simonwillison.net/atom/everything/
+    publisher_mode: self_published
+    intel_enabled: true
+    cadence_type: daily
+    scope_tags: [ai_engineering, software]
+    official_domains: [simonwillison.net]
+    official_entity:
+      name: Simon Willison
+      type: person
+      aliases: [Simon Willison Weblog]
+
+  - id: go_blog
+    name: The Go Blog
+    kind: rss
+    url: https://go.dev/blog/feed.atom
+    publisher_mode: self_published
+    cadence_type: weekly
+    scope_tags: [programming, golang]
+    official_domains: [go.dev]
+    official_entity:
+      name: Go Team
+      type: org
+      aliases: [The Go Blog]
+
+# 全局碰撞宽泛词停用表（可按自己订阅的领域增删，避免大路词触发无效两两碰撞）
+broad_stop_entities:
+  - 中国
+  - 美国
+  - 日本
+  - 俄罗斯
+  - 欧盟
+  - 德国
+  - 英国
+  - AI
+  - 人工智能
+  - 大模型
+  - OpenAI
+  - Anthropic
+  - Google
+  - Meta
+  - NVIDIA
+  - Microsoft
+  - Apple
+  - Amazon
+  - GitHub
+  - Python
+  - Rust
+  - Go

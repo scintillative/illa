@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>烽火 · 登录</title><style>
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:#0d0c0a;color:#cbc3b4;display:flex;align-items:center;justify-content:center;
+ font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
+form{display:flex;flex-direction:column;gap:18px;width:min(78vw,260px)}
+h1{margin:0;font-size:15px;letter-spacing:.14em;color:#d8503f;text-align:center;font-weight:600}
+.site{margin:-12px 0 0;font-size:10px;letter-spacing:.32em;color:#5f5a4e;text-align:center}
+input{background:transparent;border:0;border-bottom:1px solid #2b2621;color:#e7dfd1;
+ font-size:19px;letter-spacing:.28em;text-align:center;padding:10px 0;outline:none;
+ font-family:inherit;transition:border-color .25s}
+input:focus{border-bottom-color:#c94a42}
+button{background:transparent;border:1px solid #3a332c;border-radius:6px;color:#948c7d;
+ font-size:12.5px;letter-spacing:.2em;padding:10px;cursor:pointer;
+ font-family:inherit;transition:all .22s}
+button:hover{border-color:#c94a42;color:#e7dfd1}
+.err{color:#c94a42;font-size:12px;text-align:center;letter-spacing:.08em;min-height:16px}
+</style></head><body>
+<form method="post" action="/login">
+  <input type="hidden" name="next" value="{{ next }}">
+  <h1>烽火 · 灼见</h1>
+  <p class="site">SIGNAL FIRE / ILLA</p>
+  <input type="password" name="pw" autofocus autocomplete="current-password" aria-label="密码">
+  <div class="err">{% if error %}{{ error }}{% endif %}</div>
+  <button type="submit">进去</button>
+</form></body></html>

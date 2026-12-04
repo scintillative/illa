@@ -1,0 +1,50 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "illa"
+version = "0.1.0"
+description = "illa (灼见) — 轻量、自托管的多源情报阅读、热点追踪与事实梳理系统"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.11"
+keywords = ["rss", "news", "fact-checking", "knowledge-graph", "sqlite", "llm"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: GNU Affero General Public License v3 or later (AGPLv3+)",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+]
+dependencies = [
+  "beautifulsoup4>=4.12",
+  "feedparser>=6.0",
+  "httpx>=0.27",
+  "nh3>=0.2.18",
+  "numpy>=1.26",
+  "python-dotenv>=1.0",
+  "PyYAML>=6.0",
+  "trafilatura>=1.8",
+]
+
+[project.urls]
+Homepage = "https://github.com/scintillative/illa"
+Repository = "https://github.com/scintillative/illa"
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+web = ["fastapi>=0.115", "uvicorn>=0.32", "jinja2>=3.1", "python-multipart>=0.0.12"]
+
+[project.scripts]
+illa = "illa.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"illa.web" = ["templates/*.html", "static/*"]
+"illa.prompts" = ["*.md"]

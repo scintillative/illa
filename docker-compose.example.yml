@@ -1,0 +1,20 @@
+# 可选容器化参考（三行循环按周期调度 illa run all，源码保持零调度器侵入）
+# 注意：以 ILLA_UID/ILLA_GID 非 root 运行时将 HOME 与 PYTHONUSERBASE 指向可写目录，避免 PermissionError
+services:
+  illa-worker:
+    image: python:3.12-slim
+    profiles: ["worker"]
+    working_dir: /app
+    user: "${ILLA_UID:-1000}:${ILLA_GID:-1000}"
+    environment:
+      HOME: /tmp
+      PYTHONUSERBASE: /tmp/.local
+      PATH: /tmp/.local/bin:/usr/local/bin:/usr/bin:/bin
+    volumes:
+      - .:/app
+    env_file:
+      - .env
+    command: >
+      sh -c "pip install --user --no-cache-dir -q . &&
+      while true; do illa run all --limit 15; sleep 3600; done"
+    restart: unless-stopped

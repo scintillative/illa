@@ -1,0 +1,171 @@
+{% extends "base.html" %}
+{% from "_macros.html" import render_stance, render_edge_quote, render_edge_actions %}
+{% block title %}灼见 · {{ ev.title }}{% endblock %}
+{% block content %}
+{% set from_param = '/events/' ~ ev.id %}
+<a href="/events" class="back-link" aria-label="返回热点事件"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 18l-6-6 6-6"/></svg>返回热点事件</a>
+
+<article class="detail">
+  <header class="detail__header">
+    <div class="detail__meta">
+      <span class="badge badge--1st">{{ ev.unique_sources }} 家来源报道</span>
+      {% if ev.contradiction_count > 0 %}<span class="badge badge--conflict">{{ ev.contradiction_count }} 处说法冲突</span>{% endif %}
+      <span class="badge">{{ label_event_status(ev.status) }}</span>
+      <span class="entry__time">{{ ev.first_effective_at[:10] }} ~ {{ ev.last_effective_at[:10] }}</span>
+    </div>
+    <h1>{{ ev.title }}</h1>
+  </header>
+
+  {% if ev.summary or ev.verdict or not is_public_mode() %}
+  <aside class="briefing">
+    <span class="briefing__eyebrow">核心事实摘要</span>
+    {% if ev.summary %}<p>{{ ev.summary }}</p>{% endif %}
+    {% if ev.verdict %}
+    <div class="event-card__verdict"><strong>人工结论：</strong>{{ ev.verdict }}</div>
+    {% endif %}
+    {% if not is_public_mode() %}
+    <details class="briefing__ai" style="margin-top:10px;">
+      <summary>{% if ev.verdict %}修改人工结论 / 状态{% else %}填写人工裁定 / 更新状态{% endif %}</summary>
+      <form method="post" action="/events/{{ ev.id }}/verdict" class="verdict-form" style="margin-top:10px;">
+        <select name="status" class="filter-select" aria-label="事件状态">
+          <option value="open" {% if ev.status == 'open' %}selected{% endif %}>追踪中</option>
+          <option value="resolved" {% if ev.status == 'resolved' %}selected{% endif %}>已定论</option>
+          <option value="archived" {% if ev.status == 'archived' %}selected{% endif %}>已归档</option>
+        </select>
+        <input type="text" name="verdict" value="{{ ev.verdict or '' }}" placeholder="写下你的裁定结论（留空仅更新状态）" maxlength="600" class="verdict-input">
+        <button type="submit" class="action-btn action-btn--sm">保存裁定</button>
+      </form>
+    </details>
+    {% endif %}
+  </aside>
+  {% endif %}
+
+  {% if conflict_cards or supersede_rels or support_rels %}
+  <section class="facts-panel">
+    <div class="facts-panel__head">
+      <h2>{% if conflict_cards or supersede_rels %}分歧与进展（{{ conflict_cards|length + supersede_rels|length }} 组）{% else %}来源交叉核验{% endif %}</h2>
+    </div>
+    {% if conflict_cards or supersede_rels %}
+    {% macro render_conflict_card(card) %}
+      <div class="claim-row">
+        <div class="claim-meta">
+          <span class="badge badge--conflict">{% if card.stances|length >= 3 %}{{ card.stances|length }} 方说法不一{% else %}说法冲突{% endif %}</span>
+          {% if card.locked %}<span class="badge badge--1st">人工确认</span>{% endif %}
+          {% if card.effective_at %}<span>{{ card.effective_at[:10] }}</span>{% endif %}
+        </div>
+        {% if card.focus %}<div class="claim-focus">{{ card.focus }}</div>{% endif %}
+        {% for st in card.stances %}{{ render_stance(st, from_param) }}{% endfor %}
+        {% for rat in card.rationales %}
+        <div style="color:var(--text-muted);font-size:.84rem;margin-top:4px;">{{ rat }}</div>
+        {% endfor %}
+        {% if not is_public_mode() and card.edge_ids %}
+        {{ render_edge_actions(card.edge_ids | join(','), card.locked, from_param, 'margin-top:8px;') }}
+        {% endif %}
+      </div>
+    {% endmacro %}
+    {% macro render_supersede_rel(r) %}
+      <div class="claim-row">
+        <div class="claim-meta">
+          <span class="badge badge--ok">新进展更新</span>
+          {% if r.locked %}<span class="badge badge--1st">人工确认</span>{% endif %}
+          {% if r.effective_at %}<span>{{ r.effective_at[:10] }}</span>{% endif %}
+        </div>
+        {% if r.focus_point %}<div class="claim-focus">{{ r.focus_point }}</div>{% endif %}
+        {{ render_edge_quote(r.from_article_id, r.from_source_name, r.from_speaker, r.from_quote, r.from_hops|default(0), r.from_chain|default(''), from_param, '来源 A', r.from_event_time|default(''), r.from_article_title|default(''), r.from_published_at|default(''), r.from_article_url|default(''), r.from_relay_chain|default([]), r.from_speaker_matches_source|default(False), r.from_is_firsthand|default(False), r.from_track_record, r.from_revisions_count|default(0)) }}
+        {{ render_edge_quote(r.to_article_id, r.to_source_name, r.to_speaker, r.to_quote, r.to_hops|default(0), r.to_chain|default(''), from_param, '来源 B', r.to_event_time|default(''), r.to_article_title|default(''), r.to_published_at|default(''), r.to_article_url|default(''), r.to_relay_chain|default([]), r.to_speaker_matches_source|default(False), r.to_is_firsthand|default(False), r.to_track_record, r.to_revisions_count|default(0)) }}
+        <div style="color:var(--text-muted);font-size:.84rem;margin-top:4px;">{{ r.rationale }}</div>
+        {% if not is_public_mode() and r.id %}
+        {{ render_edge_actions(r.id, r.locked, from_param, 'margin-top:8px;') }}
+        {% endif %}
+      </div>
+    {% endmacro %}
+    {% set total_highlights = conflict_cards|length + supersede_rels|length %}
+    {% set visible_conflicts = conflict_cards[:5] %}
+    {% set hidden_conflicts = conflict_cards[5:] %}
+    {% set rem_slots = 5 - (visible_conflicts|length) %}
+    {% set visible_supersedes = supersede_rels[:rem_slots] if rem_slots > 0 else [] %}
+    {% set hidden_supersedes = supersede_rels[rem_slots:] if rem_slots > 0 else supersede_rels %}
+    <div class="facts-tree">
+      {% for card in visible_conflicts %}{{ render_conflict_card(card) }}{% endfor %}
+      {% for r in visible_supersedes %}{{ render_supersede_rel(r) }}{% endfor %}
+    </div>
+    {% if hidden_conflicts or hidden_supersedes %}
+    <details class="briefing__ai" style="margin-top:10px;">
+      <summary>展开剩余 {{ hidden_conflicts|length + hidden_supersedes|length }} 组分歧与进展</summary>
+      <div class="facts-tree" style="margin-top:10px;">
+        {% for card in hidden_conflicts %}{{ render_conflict_card(card) }}{% endfor %}
+        {% for r in hidden_supersedes %}{{ render_supersede_rel(r) }}{% endfor %}
+      </div>
+    </details>
+    {% endif %}
+    {% endif %}
+    {% if support_rels %}
+    <details class="briefing__ai" style="margin-top:{% if conflict_cards or supersede_rels %}12px{% else %}0{% endif %};">
+      <summary>查看 {{ support_rels|length }} 条溯源与一致报道证据链</summary>
+      <div class="facts-tree" style="margin-top:10px;">
+        {% for r in support_rels %}
+        <div class="claim-row">
+          <div class="claim-meta">
+            <span class="badge badge--ok">{{ label_relation(r.relation_type) }}</span>
+            {% if r.focus_point %}<span>{{ r.focus_point }}</span>{% endif %}
+          </div>
+          <div class="edge-quote"><strong><a href="/article/{{ r.from_article_id }}?from={{ from_param }}">{{ r.from_source_name or '来源 A' }}</a></strong> ↔ <strong><a href="/article/{{ r.to_article_id }}?from={{ from_param }}">{{ r.to_source_name or '来源 B' }}</a></strong>：{{ r.rationale }}</div>
+        </div>
+        {% endfor %}
+      </div>
+    </details>
+    {% endif %}
+  </section>
+  {% endif %}
+
+  <section class="facts-panel">
+    <div class="facts-panel__head"><h2>相关报道（{{ ev.articles|length }} 篇）</h2></div>
+    {% macro render_ev_article(a) %}
+      <div class="claim-row">
+        <div class="claim-meta">
+          <span><strong>{{ a.source_name or a.source_id }}</strong></span>
+          <span class="badge">{{ label_publisher_mode(a.publisher_mode) }}</span>
+          <span>{{ a.effective_at[:10] }}</span>
+        </div>
+        <a href="/article/{{ a.article_id }}?from={{ from_param }}">{{ a.title }}</a>
+      </div>
+    {% endmacro %}
+    <div class="facts-tree">
+      {% for a in ev.articles[:6] %}{{ render_ev_article(a) }}{% endfor %}
+    </div>
+    {% if ev.articles|length > 6 %}
+    <details class="briefing__ai" style="margin-top:10px;">
+      <summary>展开剩余 {{ ev.articles|length - 6 }} 篇相关报道</summary>
+      <div class="facts-tree" style="margin-top:10px;">
+        {% for a in ev.articles[6:] %}{{ render_ev_article(a) }}{% endfor %}
+      </div>
+    </details>
+    {% endif %}
+  </section>
+
+  <section class="facts-panel">
+    <div class="facts-panel__head"><h2>各方事实陈述（{{ ev.claims|length }} 条）</h2></div>
+    {% macro render_ev_claim(c) %}
+      <div class="claim-row {% if c.is_firsthand %}claim-row--firsthand{% endif %}">
+        <div class="claim-meta">
+          {% if c.is_firsthand %}<span class="badge badge--1st">官方一手</span>{% else %}<span class="badge">媒体转述</span>{% endif %}
+          {% if c.event_time %}<span>{{ c.event_time }}</span>{% endif %}
+          <a href="/article/{{ c.article_id }}?from={{ from_param }}" style="color:var(--text-muted);">{{ c.source_name or c.source_id }}</a>
+        </div>
+        <div>{% if c.speaker and not c.content.startswith(c.speaker) %}<strong>{{ c.speaker }}：</strong>{% endif %}{{ c.content }}</div>
+      </div>
+    {% endmacro %}
+    <div class="facts-tree">
+      {% for c in ev.claims[:6] %}{{ render_ev_claim(c) }}{% endfor %}
+    </div>
+    {% if ev.claims|length > 6 %}
+    <details class="briefing__ai" style="margin-top:10px;">
+      <summary>展开其余 {{ ev.claims|length - 6 }} 条事实陈述</summary>
+      <div class="facts-tree" style="margin-top:10px;">
+        {% for c in ev.claims[6:] %}{{ render_ev_claim(c) }}{% endfor %}
+      </div>
+    </details>
+    {% endif %}
+  </section>
+</article>
+{% endblock %}

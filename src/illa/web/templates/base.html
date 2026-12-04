@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="light dark">
+<title>{% block title %}烽火 · illa{% endblock %}</title>
+<script src="/static/theme-init.js?v=12"></script>
+<link rel="stylesheet" href="/static/style.css?v=14">
+</head>
+<body data-view="{{ view|default('') }}">
+<a class="skip-link" href="#main-content">跳到主要内容</a>
+<div class="app-shell">
+  <aside class="sidebar">
+    <a class="brand" href="/unread" aria-label="烽火首页">
+      <span><strong>烽火</strong><small>ILLA / SIGNAL FIRE</small></span>
+    </a>
+    <form class="search" action="/search" method="get" role="search">
+      <label class="sr-only" for="desktop-search">搜索标题、正文和摘要</label>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+      <input id="desktop-search" type="search" name="q" placeholder="搜索信息" value="{{ request.query_params.get('q', '') }}">
+      <span class="search__hint" aria-hidden="true">/</span>
+    </form>
+
+    <nav class="nav-group" aria-label="信息流">
+      <span class="nav-label">信息流</span>
+      <a class="nav-link {% if view == 'unread' %}is-active{% endif %}" href="/unread" {% if view == 'unread' %}aria-current="page"{% endif %}><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM4 13h4l2 3h4l2-3h4"/></svg>未读</span><span class="count">{{ counts.unread }}</span></a>
+      <a class="nav-link {% if view == 'all' %}is-active{% endif %}" href="/all" {% if view == 'all' %}aria-current="page"{% endif %}><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h5"/></svg>全部</span><span class="count">{{ counts.total }}</span></a>
+      <a class="nav-link {% if view == 'starred' %}is-active{% endif %}" href="/starred" {% if view == 'starred' %}aria-current="page"{% endif %}><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9z"/></svg>收藏</span><span class="count">{{ counts.starred }}</span></a>
+    </nav>
+
+    <nav class="nav-group" aria-label="灼见图景">
+      <span class="nav-label">灼见</span>
+      <a class="nav-link {% if view == 'events' %}is-active{% endif %}" href="/events" {% if view == 'events' %}aria-current="page"{% endif %}><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4"/></svg>热点事件</span><span class="count">{{ event_count }}</span></a>
+      <a class="nav-link {% if view == 'edges' %}is-active{% endif %}" href="/edges" {% if view == 'edges' %}aria-current="page"{% endif %}><span><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M8.5 8.5l7 7"/></svg>说法核验</span><span class="count">{{ conflict_count }}</span></a>
+      <a class="nav-link {% if view == 'speculations' %}is-active{% endif %}" href="/speculations" {% if view == 'speculations' %}aria-current="page"{% endif %}><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4v6c0 5-3.5 7.5-8 8-4.5-.5-8-3-8-8V7l8-4z"/><path d="M9 12l2 2 4-4"/></svg>预测账本</span><span class="count">{{ speculation_count|default(0) }}</span></a>
+    </nav>
+
+    {% if sources %}
+    <nav class="nav-group nav-group--sources" aria-label="按来源浏览">
+      <span class="nav-label">来源</span>
+      <div class="source-nav-list">
+        {% for source in sources %}
+        <a class="source-nav-link {% if active_source_id|default(none) == source.id %}is-active{% endif %}" href="/source/{{ source.id | urlencode }}" {% if active_source_id|default(none) == source.id %}aria-current="page"{% endif %}>
+          <span><i class="favicon" style="--source-color:{{ favicon_color(source.name) }};">{{ favicon_letter(source.name) }}</i><b title="{{ source.name }}">{{ source.name }}</b></span>
+          <span class="count">{{ source.article_count }}</span>
+        </a>
+        {% endfor %}
+      </div>
+    </nav>
+    {% endif %}
+
+    <div class="sidebar__footer">
+      <a class="source-link {% if view == 'feeds' %}is-active{% endif %}" href="/feeds" {% if view == 'feeds' %}aria-current="page"{% endif %}><span><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="18" r="1.5"/><path d="M5 11a8 8 0 018 8M5 5a14 14 0 0114 14"/></svg>订阅来源</span><span class="count">{{ feed_count }}</span></a>
+      <div class="sidebar__foot-tools">
+        <button type="button" class="theme-toggle" data-theme-toggle aria-label="切到深色" aria-pressed="false"><svg class="icon-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.6v2.6M12 18.8v2.6M2.6 12h2.6M18.8 12h2.6M5.4 5.4l1.8 1.8M16.8 16.8l1.8 1.8M18.6 5.4l-1.8 1.8M7.2 16.8l-1.8 1.8"/></svg><svg class="icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.4A8.4 8.4 0 019.6 4a8.4 8.4 0 1010.4 10.4z"/></svg><span data-theme-label>深色</span></button>
+        {% if not is_public_mode() %}<form method="post" action="/logout" style="display:inline;"><button type="submit" class="theme-toggle" title="退出登录">退出</button></form>{% endif %}
+      </div>
+    </div>
+  </aside>
+
+  <div class="mobile-shell">
+    <header class="mobile-header">
+      {% if view in ('article', 'event_detail') %}
+      <a class="mobile-back" href="{{ back_url|default('/unread') }}" aria-label="返回"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 18l-6-6 6-6"/></svg>返回</a>
+      {% else %}
+      <a class="brand brand--mobile" href="/unread"><strong>烽火</strong></a>
+      {% endif %}
+      <details class="mobile-tools">
+        <summary>筛选与灼见</summary>
+        <div class="mobile-tools__panel">
+          <form class="search" action="/search" method="get" role="search">
+            <label class="sr-only" for="mobile-search">搜索标题、正文和摘要</label>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+            <input id="mobile-search" type="search" name="q" placeholder="搜索信息" value="{{ request.query_params.get('q', '') }}">
+          </form>
+          <div class="mobile-tools__row">
+            <a class="source-link" href="/events">热点事件 <span class="count">{{ event_count }}</span></a>
+            <a class="source-link" href="/edges">说法核验 <span class="count">{{ conflict_count }}</span></a>
+            <a class="source-link" href="/speculations">预测账本 <span class="count">{{ speculation_count|default(0) }}</span></a>
+          </div>
+          {% if sources %}<div class="mobile-filter"><span class="nav-label">来源</span><div class="mobile-source-list">{% for source in sources %}<a class="source-nav-link {% if active_source_id|default(none) == source.id %}is-active{% endif %}" href="/source/{{ source.id | urlencode }}"><span><i class="favicon" style="--source-color:{{ favicon_color(source.name) }};">{{ favicon_letter(source.name) }}</i><b>{{ source.name }}</b></span><span class="count">{{ source.article_count }}</span></a>{% endfor %}</div></div>{% endif %}
+          <div class="mobile-tools__row"><a class="source-link" href="/feeds">订阅来源 <span class="count">{{ feed_count }}</span></a><span class="sidebar__foot-tools"><button type="button" class="theme-toggle" data-theme-toggle aria-label="切到深色" aria-pressed="false"><svg class="icon-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.6v2.6M12 18.8v2.6M2.6 12h2.6M18.8 12h2.6M5.4 5.4l1.8 1.8M16.8 16.8l1.8 1.8M18.6 5.4l-1.8 1.8M7.2 16.8l-1.8 1.8"/></svg><svg class="icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.4A8.4 8.4 0 019.6 4a8.4 8.4 0 1010.4 10.4z"/></svg><span data-theme-label>深色</span></button>{% if not is_public_mode() %}<form method="post" action="/logout" style="display:inline;"><button type="submit" class="theme-toggle" title="退出登录">退出</button></form>{% endif %}</span></div>
+        </div>
+      </details>
+    </header>
+    <nav class="mobile-nav" aria-label="信息流">
+      <a class="{% if view == 'unread' %}is-active{% endif %}" href="/unread" {% if view == 'unread' %}aria-current="page"{% endif %}>未读 <span>{{ counts.unread }}</span></a>
+      <a class="{% if view == 'all' %}is-active{% endif %}" href="/all" {% if view == 'all' %}aria-current="page"{% endif %}>全部 <span>{{ counts.total }}</span></a>
+      <a class="{% if view == 'events' %}is-active{% endif %}" href="/events" {% if view == 'events' %}aria-current="page"{% endif %}>事件 <span>{{ event_count }}</span></a>
+    </nav>
+  </div>
+
+  <main class="main-panel" id="main-content" tabindex="-1">
+    <div class="status-strip" data-sync data-last-fetched="{{ last_fetched_at or '' }}" data-sources="{{ feed_count }}" role="status" aria-live="polite" aria-atomic="true">
+      <span class="status-strip__signal" aria-hidden="true"><i></i><b></b><i></i></span>
+      <span class="status-strip__label" data-sync-label>{% if not feed_count %}等待同步信源{% elif ai.failed %}翻译/速览待重试 {{ ai.failed }} 篇{% elif ai.pending %}等待整理 {{ ai.pending }} 篇速览{% elif last_fetched_at %}{{ humanize_time(last_fetched_at) }}已同步{% else %}就绪{% endif %}</span>
+      <span class="status-strip__meta" data-sync-meta>{{ feed_count }} 个信源 · {{ event_count }} 个热点事件</span>
+    </div>
+    <div class="workspace">{% block content %}{% endblock %}</div>
+  </main>
+</div>
+<div class="sr-only" id="action-announcer" aria-live="polite" aria-atomic="true"></div>
+<script src="/static/app.js?v=12"></script>
+</body>
+</html>

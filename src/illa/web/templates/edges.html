@@ -1,0 +1,91 @@
+{% extends "base.html" %}
+{% from "_macros.html" import render_stance, render_edge_quote, render_edge_actions %}
+{% block title %}灼见 · 说法核验{% endblock %}
+{% block content %}
+{% set raw_from = request.url.path ~ ('?' ~ request.url.query if request.url.query else '') %}
+{% set from_param = raw_from | urlencode %}
+<header class="page-head">
+  <div><h1>说法核验</h1></div>
+  {% if active_type == 'contradicts' %}
+  <p>已自动合并多方同题分歧并折叠重复转述，共 <strong>{{ grouped_cards|length }}</strong> 组说法冲突</p>
+  {% elif active_type == 'corroborates' %}
+  <p>多家来源以独立姿态各自发布同一事实，已自动折叠共享上游与同源转述，共 <strong>{{ grouped_cards|length }}</strong> 组</p>
+  {% else %}
+  <p>追踪最新事实更新与核验动态，共 <strong>{{ edges|length }}</strong> 条</p>
+  {% endif %}
+</header>
+
+<div class="edge-filter">
+  <a class="{% if active_type == 'contradicts' %}is-active{% endif %}" href="/edges?type=contradicts{% if active_source %}&source={{ active_source|urlencode }}{% endif %}{% if active_days %}&days={{ active_days }}{% endif %}">说法冲突</a>
+  <a class="{% if active_type == 'supersedes' %}is-active{% endif %}" href="/edges?type=supersedes{% if active_source %}&source={{ active_source|urlencode }}{% endif %}{% if active_days %}&days={{ active_days }}{% endif %}">新进展更新</a>
+  <a class="{% if active_type == 'corroborates' %}is-active{% endif %}" href="/edges?type=corroborates{% if active_source %}&source={{ active_source|urlencode }}{% endif %}{% if active_days %}&days={{ active_days }}{% endif %}">多源一致报道</a>
+</div>
+
+<div class="edge-filter" style="margin-top:-8px;">
+  <a class="{% if active_days == 0 %}is-active{% endif %}" href="/edges?type={{ active_type }}{% if active_source %}&source={{ active_source|urlencode }}{% endif %}">全部时间</a>
+  <a class="{% if active_days == 7 %}is-active{% endif %}" href="/edges?type={{ active_type }}&days=7{% if active_source %}&source={{ active_source|urlencode }}{% endif %}">近 7 天</a>
+  <a class="{% if active_days == 30 %}is-active{% endif %}" href="/edges?type={{ active_type }}&days=30{% if active_source %}&source={{ active_source|urlencode }}{% endif %}">近 30 天</a>
+  {% if sources %}
+  <form method="get" action="/edges" style="display:inline-flex;align-items:center;gap:6px;margin-left:auto;">
+    <input type="hidden" name="type" value="{{ active_type }}">
+    {% if active_days %}<input type="hidden" name="days" value="{{ active_days }}">{% endif %}
+    <select name="source" aria-label="按来源筛选" style="padding:4px 8px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--text);font-size:.82rem;">
+      <option value="">全部来源</option>
+      {% for s in sources %}
+      <option value="{{ s.id }}" {% if active_source == s.id %}selected{% endif %}>{{ s.name }}</option>
+      {% endfor %}
+    </select>
+    <button type="submit" class="action-btn" style="min-height:30px;padding:4px 10px;">筛选</button>
+  </form>
+  {% endif %}
+</div>
+
+<div class="stream">
+  {% if active_type in ('contradicts', 'corroborates') %}
+    {% for card in grouped_cards %}
+    <article class="event-card">
+      <div class="edge-card__meta">
+        {% if active_type == 'contradicts' %}
+        <span class="badge badge--conflict">{% if card.stances|length >= 3 %}{{ card.stances|length }} 方说法不一{% else %}说法冲突{% endif %}</span>
+        {% else %}
+        <span class="badge badge--ok">{{ card.stances|length }} 源一致报道</span>
+        {% endif %}
+        {% if card.locked %}<span class="badge badge--1st">人工确认</span>{% endif %}
+        <span class="entry__time">{{ card.effective_at[:10] }}</span>
+      </div>
+      {% if card.focus %}<h2 class="edge-card__focus">{{ card.focus }}</h2>{% endif %}
+      {% if card.event_id %}<a class="edge-card__event" href="/events/{{ card.event_id }}">所属事件：{{ card.event_title }}</a>{% endif %}
+      {% for st in card.stances %}{{ render_stance(st, from_param) }}{% endfor %}
+      {% for rat in card.rationales %}
+      <p class="event-card__sum" style="margin-top:8px;">{{ rat }}</p>
+      {% endfor %}
+      {% if not is_public_mode() and card.edge_ids %}
+      {{ render_edge_actions(card.edge_ids | join(','), card.locked, raw_from) }}
+      {% endif %}
+    </article>
+    {% else %}
+    <div class="empty-state"><h2>当前筛选条件下没有记录</h2></div>
+    {% endfor %}
+  {% else %}
+    {% for r in edges %}
+    <article class="event-card">
+      <div class="edge-card__meta">
+        <span class="badge {% if r.relation_type == 'contradicts' %}badge--conflict{% else %}badge--ok{% endif %}">{{ label_relation(r.relation_type) }}</span>
+        {% if r.locked %}<span class="badge badge--1st">人工确认</span>{% endif %}
+        <span class="entry__time">{{ r.effective_at[:10] }}</span>
+      </div>
+      {% if r.focus_point %}<h2 class="edge-card__focus">{{ r.focus_point }}</h2>{% endif %}
+      {% if r.event_id %}<a class="edge-card__event" href="/events/{{ r.event_id }}">所属事件：{{ r.event_title }}</a>{% endif %}
+      {{ render_edge_quote(r.from_article_id, r.from_source_name, r.from_speaker, r.from_quote, r.from_hops, r.from_chain, from_param, '来源 A', r.from_event_time, r.from_article_title, r.from_published_at, r.from_article_url, r.from_relay_chain, r.from_speaker_matches_source, r.from_is_firsthand, r.from_track_record, r.from_revisions_count) }}
+      {{ render_edge_quote(r.to_article_id, r.to_source_name, r.to_speaker, r.to_quote, r.to_hops, r.to_chain, from_param, '来源 B', r.to_event_time, r.to_article_title, r.to_published_at, r.to_article_url, r.to_relay_chain, r.to_speaker_matches_source, r.to_is_firsthand, r.to_track_record, r.to_revisions_count) }}
+      <p class="event-card__sum" style="margin-top:8px;">{{ r.rationale }}</p>
+      {% if not is_public_mode() and r.id %}
+      {{ render_edge_actions(r.id, r.locked, raw_from) }}
+      {% endif %}
+    </article>
+    {% else %}
+    <div class="empty-state"><h2>当前筛选条件下没有记录</h2></div>
+    {% endfor %}
+  {% endif %}
+</div>
+{% endblock %}
