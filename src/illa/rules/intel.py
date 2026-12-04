@@ -106,6 +106,87 @@ def split_parallel_speakers(speaker: str) -> list[str]:
     return cleaned
 
 
+_PUBLISHER_SPLIT_RE = re.compile(r"\s*[·|—/]\s*")
+_TV_COLUMN_SUFFIX_RE = re.compile(r"《[^》]{1,16}》$")
+_MEDIA_CANONICAL_ALIASES: dict[str, str] = {
+    "路透": "路透社",
+    "reuters": "路透社",
+    "彭博": "彭博社",
+    "bloomberg": "彭博社",
+    "法新": "法新社",
+    "afp": "法新社",
+    "美联": "美联社",
+    "associated press": "美联社",
+    "韩联": "韩联社",
+    "yonhap": "韩联社",
+    "kcna": "朝中社",
+    "央视": "央视新闻",
+    "中央电视台": "央视新闻",
+    "中国央视": "央视新闻",
+    "新华网": "新华社",
+    "xinhua": "新华社",
+}
+_LAW_DOC_ENDINGS: tuple[str, ...] = (
+    "法", "条例", "规定", "办法", "意见", "决定", "方案", "通知", "指南", "协议", "公约", "解释", "标准",
+)
+_ZH_MEDIA_MARKERS: tuple[str, ...] = (
+    "通讯社", "早报", "晚报", "日报", "时报", "周报", "快报", "晨报", "商报",
+    "都市报", "青年报", "证券报", "参考报", "经济报", "科技报", "新报", "导报",
+    "新闻网", "新闻社", "新闻", "电视台", "广播", "电台", "央视", "卫视",
+    "周刊", "月刊", "杂志", "财经", "媒体",
+)
+_KNOWN_MEDIA_OUTLETS: frozenset[str] = frozenset({
+    "新华社", "路透社", "路透", "彭博社", "彭博", "法新社", "美联社", "韩联社", "朝中社",
+    "共同社", "塔斯社", "俄新社", "中央社", "财联社", "中新社", "中新网", "新华网", "人民网",
+    "光明网", "澎湃", "界面", "财新", "虎嗅", "虎嗅网", "36氪", "钛媒体", "极客公园", "晚点",
+    "快科技", "凤凰网", "凤凰网科技", "观察者网", "联合报", "汇流", "汇流新闻网", "中时",
+    "东森", "明报", "星岛", "端传媒", "金融界", "techweb", "reuters", "bloomberg", "afp",
+    "associated press", "bbc", "cnn", "cnbc", "msnbc", "wsj", "nytimes", "new york times",
+    "financial times", "washington post", "guardian", "the guardian", "economist", "politico",
+    "axios", "the verge", "techcrunch", "wired", "ars technica", "the information",
+    "business insider", "insider", "nikkei", "yonhap", "kcna", "xinhua", "scmp", "forbes",
+    "fortune", "9to5mac", "9to5google", "macrumors", "engadget", "zdnet", "cnet",
+    "venturebeat", "semafor", "register", "the register", "gamedeveloper",
+})
+
+
+def norm_media_key(name: str) -> str:
+    """归一化媒体或来源主名（剥离栏目后缀、电视栏目书名号与常见中英同义简称）。"""
+    s = (name or "").strip()
+    if not s:
+        return ""
+    if s.startswith("《") and s.endswith("》") and s.count("《") == 1:
+        s = s[1:-1].strip()
+    else:
+        s = _TV_COLUMN_SUFFIX_RE.sub("", s).strip() or s
+    head = _PUBLISHER_SPLIT_RE.split(s, maxsplit=1)[0].strip().strip("《》").strip()
+    key = (head or s).lower()
+    return _MEDIA_CANONICAL_ALIASES.get(key, key)
+
+
+def looks_like_media_outlet(name: str) -> bool:
+    """判断 speaker 字符串本身是否像新闻媒体/通讯社（用于区分“转引上游媒体”与“直接采访当事人”）。"""
+    raw = (name or "").strip()
+    if not raw or raw in GENERIC_NOISE_ENTITIES:
+        return False
+    has_book_marks = raw.startswith("《") and raw.endswith("》") and raw.count("《") == 1
+    clean = raw[1:-1].strip() if has_book_marks else _TV_COLUMN_SUFFIX_RE.sub("", raw).strip()
+    clean = _PUBLISHER_SPLIT_RE.split(clean, maxsplit=1)[0].strip()
+    if not clean or clean.endswith(_LAW_DOC_ENDINGS):
+        return False
+    low = clean.lower()
+    if low in _KNOWN_MEDIA_OUTLETS or norm_media_key(clean) in _KNOWN_MEDIA_OUTLETS:
+        return True
+    if has_book_marks and len(clean) <= 16:
+        return True
+    if any(mk in clean for mk in _ZH_MEDIA_MARKERS):
+        return True
+    # 英文常见媒体词根（按词边界匹配，避免误伤普通公司名）
+    if re.search(r"\b(?:news|times|post|daily|journal|herald|tribune|gazette|press|media|chronicle)\b", low):
+        return True
+    return False
+
+
 # 4. 实体裸词隔离（entities.py）
 ANON_ZH_RE = re.compile(r"^[\u4e00-\u9fff]{1,2}(?:某+|先生|女士|小姐|同学|老师)$")
 SINGLE_LATIN_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,24}$")

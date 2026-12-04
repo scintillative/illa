@@ -11,6 +11,13 @@ from typing import Any
 
 from illa.config import Settings
 from illa.db import has_attached_facts, open_combined_ro
+from illa.rules.intel import (
+    GENERIC_NOISE_ENTITIES,
+    GENERIC_NOISE_SUFFIXES,
+    looks_like_media_outlet,
+    norm_media_key,
+    split_parallel_speakers,
+)
 
 _SIDEBAR_CACHE_LOCK = threading.Lock()
 _SIDEBAR_CACHE: dict[str, tuple[float, int, tuple[tuple[int, int], ...], dict[str, Any]]] = {}
@@ -491,6 +498,45 @@ def enrich_edges_with_provenance(
     return prov
 
 
+def _resolve_origin_key(
+    *,
+    is_firsthand: bool,
+    source_name: str,
+    speaker: str,
+    speaker_matches_source: bool,
+    relay_chain: list[str],
+) -> str:
+    """提取一条陈述的最初采写/首发机构归一化键（区分受访当事人与报道媒体）。"""
+    if relay_chain:
+        last_rel = relay_chain[-1]
+        parts = split_parallel_speakers(last_rel)
+        return norm_media_key(parts[0] if parts else last_rel) or norm_media_key(source_name)
+    if not is_firsthand and speaker and not speaker_matches_source:
+        for p in split_parallel_speakers(speaker):
+            if looks_like_media_outlet(p):
+                nk = norm_media_key(p)
+                if nk:
+                    return nk
+    return norm_media_key(source_name) or norm_media_key(speaker)
+
+
+def _extract_named_claimant(st: dict[str, Any]) -> tuple[str, str] | None:
+    """提取非媒体、非匿名泛指的具体受访/声称主体（返回 (归一化名, 展示名)），供“均引述某某”提示使用。"""
+    spk = str(st.get("speaker") or "").strip()
+    if not spk or len(spk) > 24:
+        return None
+    if st.get("speaker_matches_source"):
+        return None
+    if spk in GENERIC_NOISE_ENTITIES or spk.endswith(GENERIC_NOISE_SUFFIXES):
+        return None
+    if looks_like_media_outlet(spk) or len(split_parallel_speakers(spk)) > 1:
+        return None
+    clean = spk.strip("《》()（） ")
+    if not clean:
+        return None
+    return clean.lower(), spk
+
+
 def group_relation_cards(
     con: sqlite3.Connection,
     rel_edges: list[dict[str, Any]],
@@ -498,7 +544,7 @@ def group_relation_cards(
     *,
     db_prefix: str = "facts.",
 ) -> list[dict[str, Any]]:
-    """将互相连通的两两关系边（冲突或多方印证）合并为多方对账卡，并自动折叠同源二手转述。"""
+    """将互相连通的两两关系边（冲突或多方印证）合并为多方对账卡，并按最初报道源折叠重复转述。"""
     if not rel_edges:
         return []
 
@@ -540,6 +586,7 @@ def group_relation_cards(
         latest_eff = ""
         event_id = None
         event_title = None
+        is_corroborates = all(str(r.get("relation_type") or "") == "corroborates" for r, _, _ in group)
 
         for r, k1, k2 in group:
             if r.get("effective_at") and str(r["effective_at"]) > latest_eff:
@@ -563,16 +610,28 @@ def group_relation_cards(
                 p = prov_map.get(cid) if cid is not None else None
                 src_val = str(r.get(f"{side}_source_name") or (p["source_name"] if p else "") or "来源")
                 spk_val = str(r.get(f"{side}_speaker") or (p["speaker"] if p else ""))
+                same_pub = is_same_publisher(spk_val, src_val)
+                is_1st = bool(p["is_firsthand"]) if p else False
+                rel_chain = list(p["relay_chain"]) if p else []
+                orig_key = _resolve_origin_key(
+                    is_firsthand=is_1st,
+                    source_name=src_val,
+                    speaker=spk_val,
+                    speaker_matches_source=same_pub,
+                    relay_chain=rel_chain,
+                )
                 nodes_info[key] = {
                     "claim_id": cid,
                     "article_id": int(r[f"{side}_article_id"]),
                     "source_name": src_val,
+                    "source_key": norm_media_key(src_val),
+                    "origin_key": orig_key,
                     "speaker": spk_val,
-                    "speaker_matches_source": is_same_publisher(spk_val, src_val),
-                    "is_firsthand": bool(p["is_firsthand"]) if p else False,
+                    "speaker_matches_source": same_pub,
+                    "is_firsthand": is_1st,
                     "hops": int(p["hops"]) if p else 0,
                     "chain_text": str(p["chain_text"]) if p else "",
-                    "relay_chain": list(p["relay_chain"]) if p else [],
+                    "relay_chain": rel_chain,
                     "event_time": str(p["event_time"]) if p else "",
                     "article_title": str(p["article_title"]) if p else "",
                     "published_at": str(p["published_at"]) if p else "",
@@ -586,9 +645,39 @@ def group_relation_cards(
         stance_buckets: dict[Any, list[dict[str, Any]]] = {}
         key_to_bucket: dict[Any, Any] = {}
         for key, info in nodes_info.items():
-            bkey = ("s", same_uf.find(info["claim_id"])) if info["claim_id"] is not None else key
+            if is_corroborates:
+                # 多源一致报道：严格按“最初报道方（origin_key）”归并，同源多篇只占 1 个源位
+                bkey: Any = ("orig", info["origin_key"] or str(key))
+            else:
+                bkey = ("s", same_uf.find(info["claim_id"])) if info["claim_id"] is not None else key
             key_to_bucket[key] = bkey
             stance_buckets.setdefault(bkey, []).append(info)
+
+        # 多源一致报道中，若某订阅媒体已作为外部上游源的转述管道出场，剔除该订阅媒体无外部出处的纯旁白复述桶
+        if is_corroborates and len(stance_buckets) >= 2:
+            relayer_feed_keys = {
+                info["source_key"]
+                for info in nodes_info.values()
+                if info["source_key"] and info["origin_key"] and info["origin_key"] != info["source_key"]
+            }
+            if relayer_feed_keys:
+                for bkey_del in [
+                    bk
+                    for bk, members in stance_buckets.items()
+                    if all(
+                        m["source_key"] in relayer_feed_keys
+                        and m["origin_key"] == m["source_key"]
+                        and not m["is_firsthand"]
+                        and (not m["speaker"] or m["speaker_matches_source"])
+                        for m in members
+                    )
+                ]:
+                    if len(stance_buckets) > 1:
+                        stance_buckets.pop(bkey_del, None)
+
+        if is_corroborates and len(stance_buckets) < 2:
+            # 只有 1 个最初报道方时绝不展示为“多源一致报道”
+            continue
 
         # 按去同源后的立场桶对去重 rationale，避免同一组 2 方冲突因多篇转述撞出多条边而复读总结两次
         dedup_rationales: list[str] = []
@@ -599,6 +688,8 @@ def group_relation_cards(
                 continue
             b1 = str(key_to_bucket.get(k1, k1))
             b2 = str(key_to_bucket.get(k2, k2))
+            if is_corroborates and b1 == b2:
+                continue
             psig = (b1, b2) if b1 <= b2 else (b2, b1)
             if psig in seen_pair_sigs:
                 continue
@@ -620,9 +711,24 @@ def group_relation_cards(
             stances.append(primary)
 
         stances.sort(key=lambda x: (0 if x["is_firsthand"] else 1, x["hops"], x["article_id"]))
+        shared_claimant = ""
+        if is_corroborates and len(stances) >= 2:
+            claimants = [_extract_named_claimant(st) for st in stances]
+            if all(c is not None for c in claimants):
+                norm_set = {c[0] for c in claimants if c is not None}
+                if len(norm_set) == 1 and claimants[0] is not None:
+                    shared_claimant = claimants[0][1]
+
+        source_count = (
+            len(stances)
+            if is_corroborates
+            else (len({st["origin_key"] for st in stances if st.get("origin_key")}) or len(stances))
+        )
         cards.append({
             "focus": focus_list[0] if focus_list else "",
             "stances": stances,
+            "source_count": source_count,
+            "shared_claimant": shared_claimant,
             "rationales": (dedup_rationales or rationales)[:max_rats],
             "effective_at": latest_eff,
             "locked": locked,

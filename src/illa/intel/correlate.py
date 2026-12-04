@@ -15,22 +15,17 @@ from illa.db import acquire_lock, open_facts
 from illa.intel.refs import is_specific_ref
 from illa.llm import QuotaExhaustedError, chat_json
 from illa.prompts import load_prompt
-from illa.rules.intel import GENERIC_NOISE_ENTITIES, split_parallel_speakers
+from illa.rules.intel import (
+    GENERIC_NOISE_ENTITIES,
+    looks_like_media_outlet,
+    norm_media_key as _norm_media_key,
+    split_parallel_speakers,
+)
 
 VALID_REL_TYPES = frozenset({"chain_closure", "same_origin", "corroborates", "contradicts", "supersedes"})
 SYMMETRIC_REL_TYPES = frozenset({"same_origin", "corroborates", "contradicts"})
 
 _BARE_HASH_ID_RE = re.compile(r"(?:#|id\s*=\s*)\d{1,9}\b", re.IGNORECASE)
-_PUBLISHER_SPLIT_RE = re.compile(r"\s*[·|—/]\s*")
-
-
-def _norm_media_key(name: str) -> str:
-    s = (name or "").strip().strip("《》").strip()
-    if not s:
-        return ""
-    # 提取带栏目后缀的主媒体名（如 `环球日报 · 科技版` -> `环球日报`）
-    head = _PUBLISHER_SPLIT_RE.split(s, maxsplit=1)[0].strip()
-    return (head or s).lower()
 
 
 def _strip_leaked_node_ids(text: str | None, candidate_ids: tuple[int, int]) -> str:
@@ -426,22 +421,15 @@ def find_candidates_for_article(
 
 
 def _collect_upstream_relays_and_refs(
-    cid: int, meta: dict[int, dict[str, Any]]
+    cid: int,
+    meta: dict[int, dict[str, Any]],
+    known_sources: set[str] | None = None,
 ) -> tuple[set[str], str, set[tuple[str, str]]]:
-    """收集节点及祖先链上的上游转述媒体集合、本篇信源主名与特定硬锚点（含 root 锚点）。"""
+    """收集节点及祖先链上的外部上游转述媒体集合、本篇信源主名与特定硬锚点（含 root 锚点）。"""
     upstreams: set[str] = set()
     refs: set[tuple[str, str]] = set()
     m0 = meta.get(cid) or {}
     own_src = _norm_media_key(str(m0.get("source_name") or m0.get("source_id") or ""))
-
-    # 若本节点为二手转述叶节点且 speaker 指向非本源的第三方非泛指媒体/机构（单条转述不建空壳 relay 场景）
-    if int(m0.get("is_firsthand") or 0) == 0 and m0.get("node_role") == "leaf":
-        leaf_spk = str(m0.get("speaker") or "").strip()
-        if leaf_spk and leaf_spk not in GENERIC_NOISE_ENTITIES:
-            for p in split_parallel_speakers(leaf_spk):
-                nk = _norm_media_key(p)
-                if nk and nk != own_src:
-                    upstreams.add(nk)
 
     cur: int | None = cid
     seen: set[int] = set()
@@ -461,21 +449,43 @@ def _collect_upstream_relays_and_refs(
                     if nk and nk != own_src:
                         upstreams.add(nk)
         cur = m.get("parent_id")
+
+    # 若无显式 relay 父节点，且二手叶节点的 speaker 本身是外部媒体/通讯社（单句转述不建空壳 relay 场景），记为上游媒体；
+    # 若 speaker 是受访个人或当事机构（如两家媒体各自独立采访同一当事人），则最初采写方仍为各自本篇媒体 own_src
+    if not upstreams and int(m0.get("is_firsthand") or 0) == 0 and m0.get("node_role") == "leaf":
+        leaf_spk = str(m0.get("speaker") or "").strip()
+        if leaf_spk and leaf_spk not in GENERIC_NOISE_ENTITIES:
+            for p in split_parallel_speakers(leaf_spk):
+                nk = _norm_media_key(p)
+                if nk and nk != own_src and (looks_like_media_outlet(p) or (known_sources and nk in known_sources)):
+                    upstreams.add(nk)
+
     return upstreams, own_src, refs
 
 
 def _shares_upstream_or_anchor(fcid: int, tcid: int, meta: dict[int, dict[str, Any]]) -> bool:
-    """判断两节点是否共享同一上游转述源、转引自对方发布源、或共享同一特定硬锚点。"""
-    up_a, src_a, refs_a = _collect_upstream_relays_and_refs(fcid, meta)
-    up_b, src_b, refs_b = _collect_upstream_relays_and_refs(tcid, meta)
+    """判断两节点是否属于同一最初报道媒体、同一媒体的多篇自述回顾、或共享同一特定硬锚点。"""
+    known_sources = {
+        _norm_media_key(str(v.get("source_name") or v.get("source_id") or ""))
+        for v in meta.values()
+        if v.get("source_name") or v.get("source_id")
+    }
+    up_a, src_a, refs_a = _collect_upstream_relays_and_refs(fcid, meta, known_sources)
+    up_b, src_b, refs_b = _collect_upstream_relays_and_refs(tcid, meta, known_sources)
     if refs_a and refs_b and (refs_a & refs_b):
         return True
-    if up_a and up_b and (up_a & up_b):
+    orig_a = up_a if up_a else ({src_a} if src_a else set())
+    orig_b = up_b if up_b else ({src_b} if src_b else set())
+    if orig_a and orig_b and (orig_a & orig_b):
         return True
-    if src_a and src_a in up_b:
-        return True
-    if src_b and src_b in up_a:
-        return True
+    # 同一订阅媒体内部：若任一侧是该媒体未标外部出处的本报综述/旁白回顾，不与本媒体的另一篇报道算作独立多源印证
+    if src_a and src_a == src_b:
+        m_a = meta.get(fcid) or {}
+        m_b = meta.get(tcid) or {}
+        spk_a = _norm_media_key(str(m_a.get("speaker") or ""))
+        spk_b = _norm_media_key(str(m_b.get("speaker") or ""))
+        if (not up_a and (not spk_a or spk_a == src_a)) or (not up_b and (not spk_b or spk_b == src_b)):
+            return True
     return False
 
 

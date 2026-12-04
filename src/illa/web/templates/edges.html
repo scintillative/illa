@@ -48,7 +48,7 @@
         {% if active_type == 'contradicts' %}
         <span class="badge badge--conflict">{% if card.stances|length >= 3 %}{{ card.stances|length }} 方说法不一{% else %}说法冲突{% endif %}</span>
         {% else %}
-        <span class="badge badge--ok">{{ card.stances|length }} 源一致报道</span>
+        <span class="badge badge--ok">{{ card.source_count|default(card.stances|length) }} 源一致报道{% if card.shared_claimant %}（均引述{{ card.shared_claimant }}）{% endif %}</span>
         {% endif %}
         {% if card.locked %}<span class="badge badge--1st">人工确认</span>{% endif %}
         <span class="entry__time">{{ card.effective_at[:10] }}</span>

@@ -387,3 +387,91 @@ def test_web_publisher_symmetry_short_prefix_and_credibility_signals(tmp_path: P
             os.environ.pop("ILLA_WEB_PUBLIC", None)
         else:
             os.environ["ILLA_WEB_PUBLIC"] = old_pub
+
+
+def test_corroborates_four_cases_origin_counting_and_shared_claimant(tmp_path: Path) -> None:
+    """验证多源一致报道 4 类典型场景：抄作业降级、同媒体连发降级/归并、多家独立采写同一当事人标注、真正多源一致。"""
+    from illa.web.queries import enrich_edges_with_provenance, group_relation_cards
+
+    # 情况 2：同一家媒体（环球日报）连发多篇，或本报旁白回顾复述自家前一日转引的通稿 -> 降级 same_origin
+    meta_same_media = {
+        1: {"article_id": 10, "parent_id": None, "source_id": "hq", "source_name": "环球日报 · 国际版", "node_role": "leaf", "is_firsthand": 0, "speaker": "环球日报", "event_time": None, "effective_at": "2026-12-01T00:00:00Z", "content": "下月降价2万", "refs": set()},
+        2: {"article_id": 11, "parent_id": None, "source_id": "hq", "source_name": "环球日报 · 国际版", "node_role": "leaf", "is_firsthand": 0, "speaker": "环球日报", "event_time": None, "effective_at": "2026-12-02T00:00:00Z", "content": "下月降价2万", "refs": set()},
+        3: {"article_id": 12, "parent_id": None, "source_id": "hq", "source_name": "环球日报 · 国际版", "node_role": "leaf", "is_firsthand": 0, "speaker": "朝中社", "event_time": None, "effective_at": "2026-12-01T00:00:00Z", "content": "代表团抵京", "refs": set()},
+    }
+    e_self = _validate_and_normalize_edge(
+        {"from_claim_id": 1, "to_claim_id": 2, "relation_type": "corroborates", "rationale": "一致"},
+        meta_same_media,
+        require_cross_article=True,
+    )
+    assert e_self is not None and e_self[2] == "same_origin"
+
+    e_recap = _validate_and_normalize_edge(
+        {"from_claim_id": 1, "to_claim_id": 3, "relation_type": "corroborates", "rationale": "一致"},
+        meta_same_media,
+        require_cross_article=True,
+    )
+    assert e_recap is not None and e_recap[2] == "same_origin"
+
+    # 情况 3：两家独立媒体（路透社、彭博社）各自直接采访同一当事人（马斯克）-> 保留 corroborates，且卡片标“均引述马斯克”
+    meta_indep_interview = {
+        10: {"article_id": 21, "parent_id": None, "source_id": "reuters", "source_name": "路透社", "node_role": "leaf", "is_firsthand": 0, "speaker": "马斯克", "event_time": "2026-12-01", "effective_at": "2026-12-01T00:00:00Z", "content": "下月降价2万", "refs": set()},
+        20: {"article_id": 22, "parent_id": None, "source_id": "bloomberg", "source_name": "彭博社", "node_role": "leaf", "is_firsthand": 0, "speaker": "马斯克", "event_time": "2026-12-02", "effective_at": "2026-12-02T00:00:00Z", "content": "下月降价2万", "refs": set()},
+    }
+    e_musk = _validate_and_normalize_edge(
+        {"from_claim_id": 10, "to_claim_id": 20, "relation_type": "corroborates", "rationale": "两家独立采访马斯克均确认降价"},
+        meta_indep_interview,
+        require_cross_article=True,
+    )
+    assert e_musk is not None and e_musk[2] == "corroborates"
+
+    # Web 卡片归并验证：
+    # (a) 情况 3 卡片 -> source_count == 2, shared_claimant == '马斯克'
+    # (b) 存量虚胖卡（环球日报 2 篇引朝中社 + 环球日报 2 篇自述回顾 + 每日经济新闻 1 篇引央视）-> 剔除转述管道自述复述并合并同源后收敛为 2 源（朝中社 + 央视新闻）
+    s = load_settings(data_dir=tmp_path / "corr4", sources_file=tmp_path / "sources.yaml")
+    con = init_facts_db(s)
+    ts = "2026-12-03T08:00:00Z"
+    with con:
+        for aid, sid, sname in [
+            (21, "reuters", "路透社"),
+            (22, "bloomberg", "彭博社"),
+            (31, "hq", "环球日报 · 国际版"),
+            (32, "hq", "环球日报 · 国际版"),
+            (33, "hq", "环球日报 · 国际版"),
+            (34, "nbd", "每日经济新闻"),
+        ]:
+            con.execute(
+                "INSERT INTO ingest_log(article_id, source_id, source_name, publisher_mode, title, published_at, effective_at, content_hash, processed_at) VALUES (?, ?, ?, 'media_or_aggregator', ?, ?, ?, ?, ?)",
+                (aid, sid, sname, f"标题{aid}", ts, ts, f"h{aid}", ts),
+            )
+        # 情况 3 节点
+        con.execute("INSERT INTO claims(id, article_id, parent_id, path_key, node_code, node_role, is_firsthand, speaker, content, created_at) VALUES (10, 21, NULL, 'p10', '1', 'leaf', 0, '马斯克', '下月降价2万', ?)", (ts,))
+        con.execute("INSERT INTO claims(id, article_id, parent_id, path_key, node_code, node_role, is_firsthand, speaker, content, created_at) VALUES (20, 22, NULL, 'p20', '1', 'leaf', 0, '马斯克', '下月降价2万', ?)", (ts,))
+        # 存量多篇混合节点：31 引朝中社(leaf)，32 引朝中社(relay->leaf)，33 环球日报无出处自述，34 引央视新闻(relay->leaf)
+        con.execute("INSERT INTO claims(id, article_id, parent_id, path_key, node_code, node_role, is_firsthand, speaker, content, created_at) VALUES (301, 31, NULL, 'p301', '1', 'leaf', 0, '朝中社', '会谈举行', ?)", (ts,))
+        con.execute("INSERT INTO claims(id, article_id, parent_id, path_key, node_code, node_role, is_firsthand, speaker, content, created_at) VALUES (302, 32, NULL, 'r302', '1', 'relay', 0, '朝中社', '通报', ?)", (ts,))
+        con.execute("INSERT INTO claims(id, article_id, parent_id, path_key, node_code, node_role, is_firsthand, speaker, content, created_at) VALUES (303, 32, 302, 'p303', '1.1', 'leaf', 0, '双方代表', '会谈在京举行', ?)", (ts,))
+        con.execute("INSERT INTO claims(id, article_id, parent_id, path_key, node_code, node_role, is_firsthand, speaker, content, created_at) VALUES (304, 33, NULL, 'p304', '1', 'leaf', 0, '环球日报', '双方昨日举行会谈', ?)", (ts,))
+        con.execute("INSERT INTO claims(id, article_id, parent_id, path_key, node_code, node_role, is_firsthand, speaker, content, created_at) VALUES (305, 34, NULL, 'r305', '1', 'relay', 0, '央视新闻', '报道', ?)", (ts,))
+        con.execute("INSERT INTO claims(id, article_id, parent_id, path_key, node_code, node_role, is_firsthand, speaker, content, created_at) VALUES (306, 34, 305, 'p306', '1.1', 'leaf', 0, '央视新闻', '下午举行会谈', ?)", (ts,))
+
+    edges = [
+        {"id": 1, "from_claim_id": 10, "to_claim_id": 20, "from_article_id": 21, "to_article_id": 22, "from_source_name": "路透社", "to_source_name": "彭博社", "from_speaker": "马斯克", "to_speaker": "马斯克", "from_quote": "下月降价2万", "to_quote": "下月降价2万", "relation_type": "corroborates", "focus_point": "下月降价2万", "rationale": "两家独立采访马斯克", "effective_at": ts, "locked": 0},
+        {"id": 2, "from_claim_id": 301, "to_claim_id": 306, "from_article_id": 31, "to_article_id": 34, "from_source_name": "环球日报 · 国际版", "to_source_name": "每日经济新闻", "from_speaker": "朝中社", "to_speaker": "央视新闻", "from_quote": "会谈举行", "to_quote": "下午举行会谈", "relation_type": "corroborates", "focus_point": "双方在北京举行会谈", "rationale": "朝中社与央视一致", "effective_at": ts, "locked": 0},
+        {"id": 3, "from_claim_id": 303, "to_claim_id": 306, "from_article_id": 32, "to_article_id": 34, "from_source_name": "环球日报 · 国际版", "to_source_name": "每日经济新闻", "from_speaker": "双方代表", "to_speaker": "央视新闻", "from_quote": "会谈在京举行", "to_quote": "下午举行会谈", "relation_type": "corroborates", "focus_point": "双方在北京举行会谈", "rationale": "一致", "effective_at": ts, "locked": 0},
+        {"id": 4, "from_claim_id": 304, "to_claim_id": 306, "from_article_id": 33, "to_article_id": 34, "from_source_name": "环球日报 · 国际版", "to_source_name": "每日经济新闻", "from_speaker": "环球日报", "to_speaker": "央视新闻", "from_quote": "双方昨日举行会谈", "to_quote": "下午举行会谈", "relation_type": "corroborates", "focus_point": "双方在北京举行会谈", "rationale": "一致", "effective_at": ts, "locked": 0},
+    ]
+    prov = enrich_edges_with_provenance(con, edges, db_prefix="")
+    cards = group_relation_cards(con, edges, prov, db_prefix="")
+    con.close()
+
+    by_focus = {c["focus"]: c for c in cards}
+    musk_card = by_focus["下月降价2万"]
+    assert musk_card["source_count"] == 2
+    assert musk_card["shared_claimant"] == "马斯克"
+
+    summit_card = by_focus["双方在北京举行会谈"]
+    assert summit_card["source_count"] == 2  # 朝中社 + 央视新闻（同属朝中社的2篇归并，转述管道无出处复述剔除）
+    assert len(summit_card["stances"]) == 2
+    assert summit_card["shared_claimant"] == ""
+
