@@ -107,7 +107,8 @@ def split_parallel_speakers(speaker: str) -> list[str]:
 
 
 _PUBLISHER_SPLIT_RE = re.compile(r"\s*[·|—/]\s*")
-_TV_COLUMN_SUFFIX_RE = re.compile(r"《[^》]{1,16}》$")
+_PREFIXED_BOOK_TITLE_RE = re.compile(r"^([^《》]{1,12})《([^》]{1,24})》$")
+_TV_BROADCASTER_KEYWORDS: tuple[str, ...] = ("央视", "电视台", "卫视", "广播", "电台")
 _MEDIA_CANONICAL_ALIASES: dict[str, str] = {
     "路透": "路透社",
     "reuters": "路透社",
@@ -150,16 +151,27 @@ _KNOWN_MEDIA_OUTLETS: frozenset[str] = frozenset({
 })
 
 
+def _unwrap_media_book_title(raw: str) -> tuple[str, bool]:
+    """解包媒体名中的书名号：区分“央视《新闻联播》”（取台名）与“英国《金融时报》”（取报刊名）。"""
+    s = (raw or "").strip()
+    if s.startswith("《") and s.endswith("》") and s.count("《") == 1:
+        return s[1:-1].strip(), True
+    m = _PREFIXED_BOOK_TITLE_RE.match(s)
+    if m:
+        prefix, inner = m.group(1).strip(), m.group(2).strip()
+        if any(tv in prefix for tv in _TV_BROADCASTER_KEYWORDS):
+            return prefix, True
+        return inner, True
+    return s, False
+
+
 def norm_media_key(name: str) -> str:
-    """归一化媒体或来源主名（剥离栏目后缀、电视栏目书名号与常见中英同义简称）。"""
+    """归一化媒体或来源主名（剥离栏目后缀、国家/地区前缀书名号与常见中英同义简称）。"""
     s = (name or "").strip()
     if not s:
         return ""
-    if s.startswith("《") and s.endswith("》") and s.count("《") == 1:
-        s = s[1:-1].strip()
-    else:
-        s = _TV_COLUMN_SUFFIX_RE.sub("", s).strip() or s
-    head = _PUBLISHER_SPLIT_RE.split(s, maxsplit=1)[0].strip().strip("《》").strip()
+    unwrapped, _ = _unwrap_media_book_title(s)
+    head = _PUBLISHER_SPLIT_RE.split(unwrapped or s, maxsplit=1)[0].strip().strip("《》").strip()
     key = (head or s).lower()
     return _MEDIA_CANONICAL_ALIASES.get(key, key)
 
@@ -169,8 +181,7 @@ def looks_like_media_outlet(name: str) -> bool:
     raw = (name or "").strip()
     if not raw or raw in GENERIC_NOISE_ENTITIES:
         return False
-    has_book_marks = raw.startswith("《") and raw.endswith("》") and raw.count("《") == 1
-    clean = raw[1:-1].strip() if has_book_marks else _TV_COLUMN_SUFFIX_RE.sub("", raw).strip()
+    clean, has_book_marks = _unwrap_media_book_title(raw)
     clean = _PUBLISHER_SPLIT_RE.split(clean, maxsplit=1)[0].strip()
     if not clean or clean.endswith(_LAW_DOC_ENDINGS):
         return False

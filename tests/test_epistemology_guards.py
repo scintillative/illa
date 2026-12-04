@@ -391,7 +391,12 @@ def test_web_publisher_symmetry_short_prefix_and_credibility_signals(tmp_path: P
 
 def test_corroborates_four_cases_origin_counting_and_shared_claimant(tmp_path: Path) -> None:
     """验证多源一致报道 4 类典型场景：抄作业降级、同媒体连发降级/归并、多家独立采写同一当事人标注、真正多源一致。"""
+    from illa.rules.intel import norm_media_key
     from illa.web.queries import enrich_edges_with_provenance, group_relation_cards
+
+    assert norm_media_key("英国《金融时报》") == "金融时报"
+    assert norm_media_key("英国《卫报》") == "卫报"
+    assert norm_media_key("央视《新闻联播》") == "央视新闻"
 
     # 情况 2：同一家媒体（环球日报）连发多篇，或本报旁白回顾复述自家前一日转引的通稿 -> 降级 same_origin
     meta_same_media = {
