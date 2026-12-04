@@ -464,7 +464,7 @@ def test_corroborates_four_cases_origin_counting_and_shared_claimant(tmp_path: P
         {"id": 1, "from_claim_id": 10, "to_claim_id": 20, "from_article_id": 21, "to_article_id": 22, "from_source_name": "路透社", "to_source_name": "彭博社", "from_speaker": "马斯克", "to_speaker": "马斯克", "from_quote": "下月降价2万", "to_quote": "下月降价2万", "relation_type": "corroborates", "focus_point": "下月降价2万", "rationale": "两家独立采访马斯克", "effective_at": ts, "locked": 0},
         {"id": 2, "from_claim_id": 301, "to_claim_id": 306, "from_article_id": 31, "to_article_id": 34, "from_source_name": "环球日报 · 国际版", "to_source_name": "每日经济新闻", "from_speaker": "朝中社", "to_speaker": "央视新闻", "from_quote": "会谈举行", "to_quote": "下午举行会谈", "relation_type": "corroborates", "focus_point": "双方在北京举行会谈", "rationale": "朝中社与央视一致", "effective_at": ts, "locked": 0},
         {"id": 3, "from_claim_id": 303, "to_claim_id": 306, "from_article_id": 32, "to_article_id": 34, "from_source_name": "环球日报 · 国际版", "to_source_name": "每日经济新闻", "from_speaker": "双方代表", "to_speaker": "央视新闻", "from_quote": "会谈在京举行", "to_quote": "下午举行会谈", "relation_type": "corroborates", "focus_point": "双方在北京举行会谈", "rationale": "一致", "effective_at": ts, "locked": 0},
-        {"id": 4, "from_claim_id": 304, "to_claim_id": 306, "from_article_id": 33, "to_article_id": 34, "from_source_name": "环球日报 · 国际版", "to_source_name": "每日经济新闻", "from_speaker": "环球日报", "to_speaker": "央视新闻", "from_quote": "双方昨日举行会谈", "to_quote": "下午举行会谈", "relation_type": "corroborates", "focus_point": "双方在北京举行会谈", "rationale": "一致", "effective_at": ts, "locked": 0},
+        {"id": 4, "from_claim_id": 304, "to_claim_id": 306, "from_article_id": 33, "to_article_id": 34, "from_source_name": "环球日报 · 国际版", "to_source_name": "每日经济新闻", "from_speaker": "环球日报", "to_speaker": "央视新闻", "from_quote": "双方昨日举行会谈", "to_quote": "下午举行会谈", "relation_type": "corroborates", "focus_point": "双方在北京举行会谈", "rationale": "被剔除的自述桶残留总结不应被选中", "effective_at": ts, "locked": 0},
     ]
     prov = enrich_edges_with_provenance(con, edges, db_prefix="")
     cards = group_relation_cards(con, edges, prov, db_prefix="")
@@ -478,5 +478,6 @@ def test_corroborates_four_cases_origin_counting_and_shared_claimant(tmp_path: P
     summit_card = by_focus["双方在北京举行会谈"]
     assert summit_card["source_count"] == 2  # 朝中社 + 央视新闻（同属朝中社的2篇归并，转述管道无出处复述剔除）
     assert len(summit_card["stances"]) == 2
+    assert summit_card["rationales"] == ["朝中社与央视一致"]
     assert summit_card["shared_claimant"] == ""
 

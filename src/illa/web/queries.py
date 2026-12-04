@@ -679,28 +679,13 @@ def group_relation_cards(
             # 只有 1 个最初报道方时绝不展示为“多源一致报道”
             continue
 
-        # 按去同源后的立场桶对去重 rationale，避免同一组 2 方冲突因多篇转述撞出多条边而复读总结两次
-        dedup_rationales: list[str] = []
-        seen_pair_sigs: set[tuple[str, str]] = set()
-        for r, k1, k2 in group:
-            rat = str(r.get("rationale") or "").strip()
-            if not rat or rat in dedup_rationales:
-                continue
-            b1 = str(key_to_bucket.get(k1, k1))
-            b2 = str(key_to_bucket.get(k2, k2))
-            if is_corroborates and b1 == b2:
-                continue
-            psig = (b1, b2) if b1 <= b2 else (b2, b1)
-            if psig in seen_pair_sigs:
-                continue
-            seen_pair_sigs.add(psig)
-            dedup_rationales.append(rat)
-        max_rats = 1 if len(stance_buckets) <= 2 else 2
-
         stances: list[dict[str, Any]] = []
+        primary_cids: set[int] = set()
         for members in stance_buckets.values():
             members.sort(key=lambda x: (0 if x["is_firsthand"] else 1, x["hops"], x["effective_at"], x["article_id"]))
             primary = dict(members[0])
+            if primary.get("claim_id") is not None:
+                primary_cids.add(int(primary["claim_id"]))
             relayed: list[dict[str, Any]] = []
             seen_rel_src: set[str] = {primary["source_name"]}
             for m in members[1:]:
@@ -711,6 +696,43 @@ def group_relation_cards(
             stances.append(primary)
 
         stances.sort(key=lambda x: (0 if x["is_firsthand"] else 1, x["hops"], x["article_id"]))
+
+        # 仅从仍保留在卡片上的立场桶对中提取 focus 与去重 rationale，且优先命中代表节点直接相连的边，防止文不对框
+        surviving_edges = [
+            (r, k1, k2)
+            for r, k1, k2 in group
+            if key_to_bucket.get(k1, k1) in stance_buckets
+            and key_to_bucket.get(k2, k2) in stance_buckets
+            and (not is_corroborates or key_to_bucket.get(k1, k1) != key_to_bucket.get(k2, k2))
+        ]
+        surviving_edges.sort(
+            key=lambda item: (
+                0
+                if (
+                    item[0].get("from_claim_id") in primary_cids
+                    and item[0].get("to_claim_id") in primary_cids
+                )
+                else 1
+            )
+        )
+        active_focuses: list[str] = []
+        dedup_rationales: list[str] = []
+        seen_pair_sigs: set[tuple[str, str]] = set()
+        for r, k1, k2 in surviving_edges:
+            fp_s = str(r.get("focus_point") or "").strip()
+            if fp_s and fp_s not in active_focuses:
+                active_focuses.append(fp_s)
+            rat = str(r.get("rationale") or "").strip()
+            if not rat or rat in dedup_rationales:
+                continue
+            b1 = str(key_to_bucket.get(k1, k1))
+            b2 = str(key_to_bucket.get(k2, k2))
+            psig = (b1, b2) if b1 <= b2 else (b2, b1)
+            if psig in seen_pair_sigs:
+                continue
+            seen_pair_sigs.add(psig)
+            dedup_rationales.append(rat)
+        max_rats = 1 if len(stance_buckets) <= 2 else 2
         shared_claimant = ""
         if is_corroborates and len(stances) >= 2:
             claimants = [_extract_named_claimant(st) for st in stances]
@@ -725,7 +747,7 @@ def group_relation_cards(
             else (len({st["origin_key"] for st in stances if st.get("origin_key")}) or len(stances))
         )
         cards.append({
-            "focus": focus_list[0] if focus_list else "",
+            "focus": (active_focuses[0] if active_focuses else (focus_list[0] if focus_list else "")),
             "stances": stances,
             "source_count": source_count,
             "shared_claimant": shared_claimant,
