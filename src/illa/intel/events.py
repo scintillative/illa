@@ -668,7 +668,7 @@ def build_events(
         def _summarize_job(job: dict[str, Any]) -> tuple[str, str, bool]:
             if job.get("reuse_title") and job.get("reuse_summary"):
                 return str(job["reuse_title"]), str(job["reuse_summary"]), True
-            if not (use_llm and settings.llm_api_key) or quota_hit.is_set():
+            if not (use_llm and settings.has_llm) or quota_hit.is_set():
                 return job["fallback_title"], job["fallback_summary"], False
             from illa.llm import QuotaExhaustedError, chat_json
 
@@ -713,7 +713,7 @@ def build_events(
             return job["fallback_title"], job["fallback_summary"], False
 
         if cluster_jobs:
-            if use_llm and settings.llm_api_key and workers > 1 and len(cluster_jobs) > 1:
+            if use_llm and settings.has_llm and workers > 1 and len(cluster_jobs) > 1:
                 with concurrent.futures.ThreadPoolExecutor(max_workers=min(workers, 4)) as pool:
                     summaries = list(pool.map(_summarize_job, cluster_jobs))
             else:

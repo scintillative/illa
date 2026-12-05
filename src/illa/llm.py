@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import atexit
 from concurrent.futures import ThreadPoolExecutor
+import hashlib
 from http.cookiejar import CookieJar
 import json
 import random
 import re
+import sys
 import threading
 import time
 import uuid
@@ -16,7 +18,7 @@ from typing import Any
 import httpx
 import numpy as np
 
-from illa.config import Settings
+from illa.config import LLMProvider, Settings
 
 
 class _NoOpCookieJar(CookieJar):
@@ -31,6 +33,21 @@ class _NoOpCookieJar(CookieJar):
 _UNSUPPORTED_LOCK = threading.Lock()
 _UNSUPPORTED_PARAMS: dict[tuple[str, str], set[str]] = {}
 _EMBED_NO_DIM: set[tuple[str, str]] = set()
+
+# 进程内记录已配额耗尽/鉴权失效的通道，避免后续请求反复撞墙
+_PROVIDER_STATE_LOCK = threading.Lock()
+_EXHAUSTED_PROVIDERS: dict[tuple[str, str], tuple[str, str]] = {}  # key -> (kind: "quota"|"auth", msg)
+
+
+def _provider_key(provider: LLMProvider) -> tuple[str, str]:
+    key_hash = hashlib.sha256(provider.api_key.encode("utf-8")).hexdigest()[:16]
+    return (provider.base_url, key_hash)
+
+
+def reset_provider_states() -> None:
+    """清空进程内通道熔断状态（主要用于测试或长生命周期手动重置）。"""
+    with _PROVIDER_STATE_LOCK:
+        _EXHAUSTED_PROVIDERS.clear()
 
 _CLIENT_LOCK = threading.Lock()
 _SHARED_CLIENT: httpx.Client | None = None
@@ -74,6 +91,12 @@ class QuotaExhaustedError(LLMError):
     pass
 
 
+class _ProviderAuthError(LLMError):
+    """单个通道返回 401/403 鉴权失效，进程内熔断该通道并允许回退下一通道。"""
+
+    pass
+
+
 _QUOTA_ERROR_KEYWORDS = (
     "usage limit",
     "quota",
@@ -88,6 +111,8 @@ _QUOTA_ERROR_KEYWORDS = (
 
 
 def _is_quota_exhausted(status_code: int, msg: str, resp: httpx.Response | None = None) -> bool:
+    if status_code == 402:
+        return True
     if status_code != 429:
         return False
     low = (msg or "").lower()
@@ -173,31 +198,29 @@ def _extract_http_error(resp: httpx.Response) -> str:
     return f"HTTP {resp.status_code}: {raw[:220]}"
 
 
-def chat_json(
+def _chat_json_single(
     settings: Settings,
+    provider: LLMProvider,
     messages: list[dict[str, str]],
     *,
-    model: str | None = None,
-    temperature: float = 0.2,
-    reasoning_effort: str | None = None,
-    use_response_format: bool = True,
+    target_model: str,
+    temperature: float,
+    reasoning_effort: str | None,
+    use_response_format: bool,
+    max_transient_retries: int,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """流式 SSE 请求 + 400 扩展参数自动降级（含进程内缓存）+ 瞬时故障短退避重试。"""
-    if not settings.llm_api_key:
-        raise LLMError("未配置 ILLA_LLM_API_KEY")
-
-    target_model = model or settings.llm_model
-    url = f"{settings.llm_base_url}/chat/completions"
-    cache_key = (settings.llm_base_url, target_model)
+    """对单个 LLM 通道执行流式 SSE 请求 + 400 扩展参数自动降级 + 瞬时故障短退避重试。"""
+    url = f"{provider.base_url}/chat/completions"
+    cache_key = (provider.base_url, target_model)
     with _UNSUPPORTED_LOCK:
         unsupported = set(_UNSUPPORTED_PARAMS.get(cache_key, ()))
 
     headers: dict[str, str] = {
-        "Authorization": f"Bearer {settings.llm_api_key}",
+        "Authorization": f"Bearer {provider.api_key}",
         "Content-Type": "application/json",
         "User-Agent": "illa/0.1",
     }
-    for k, v in settings.llm_extra_headers.items():
+    for k, v in provider.extra_headers.items():
         headers[k] = uuid.uuid4().hex if v == "$UUID" else v
 
     rf_enabled = use_response_format and ("response_format" not in unsupported)
@@ -250,11 +273,15 @@ def chat_json(
                         rf_enabled = False
                         continue
                     raise LLMError(msg)
+                if resp.status_code in (401, 403):
+                    raise _ProviderAuthError(_extract_http_error(resp))
+                if resp.status_code == 402:
+                    raise QuotaExhaustedError(_extract_http_error(resp))
                 if resp.status_code in (429, 500, 502, 503, 504):
                     msg = _extract_http_error(resp)
                     if _is_quota_exhausted(resp.status_code, msg, resp):
                         raise QuotaExhaustedError(msg)
-                    if transient_retries < 2:
+                    if transient_retries < max_transient_retries:
                         transient_retries += 1
                         time.sleep(_retry_delay(3.0 * transient_retries, resp))
                         continue
@@ -323,13 +350,94 @@ def chat_json(
             except ValueError as exc:
                 raise LLMError(str(exc)) from exc
         except (httpx.TimeoutException, httpx.TransportError) as exc:
-            if transient_retries < 2:
+            if transient_retries < max_transient_retries:
                 transient_retries += 1
                 time.sleep(_retry_delay(3.0 * transient_retries))
                 continue
             raise LLMError(f"请求异常或超时: {exc}") from exc
 
     raise LLMError("LLM 调用失败，超过最大尝试次数")
+
+
+def chat_json(
+    settings: Settings,
+    messages: list[dict[str, str]],
+    *,
+    model: str | None = None,
+    temperature: float = 0.2,
+    reasoning_effort: str | None = None,
+    use_response_format: bool = True,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """按配置顺位依次请求 LLM 通道，单通道失败或配额耗尽时自动回退下一通道。"""
+    providers = settings.llm_providers
+    if not providers:
+        raise LLMError("未配置 ILLA_LLM_API_KEY")
+
+    default_model = model or settings.llm_model
+    quota_errors: list[str] = []
+    other_errors: list[str] = []
+
+    for idx, provider in enumerate(providers):
+        pkey = _provider_key(provider)
+        with _PROVIDER_STATE_LOCK:
+            cached = _EXHAUSTED_PROVIDERS.get(pkey)
+            has_more = any(
+                _provider_key(p) not in _EXHAUSTED_PROVIDERS for p in providers[idx + 1 :]
+            )
+        if cached is not None:
+            kind, cached_msg = cached
+            if kind == "quota":
+                quota_errors.append(cached_msg)
+            else:
+                other_errors.append(cached_msg)
+            continue
+
+        target_model = provider.model or default_model
+        try:
+            return _chat_json_single(
+                settings,
+                provider,
+                messages,
+                target_model=target_model,
+                temperature=temperature,
+                reasoning_effort=reasoning_effort,
+                use_response_format=use_response_format,
+                max_transient_retries=1 if has_more else 2,
+            )
+        except QuotaExhaustedError as exc:
+            msg = str(exc)
+            with _PROVIDER_STATE_LOCK:
+                _EXHAUSTED_PROVIDERS[pkey] = ("quota", msg)
+            quota_errors.append(msg)
+            if has_more:
+                print(
+                    f"[llm][FALLBACK] {provider.name or idx} ({provider.base_url}) 配额/余额耗尽，切换下一通道: {msg}",
+                    file=sys.stderr,
+                )
+        except _ProviderAuthError as exc:
+            msg = str(exc)
+            with _PROVIDER_STATE_LOCK:
+                _EXHAUSTED_PROVIDERS[pkey] = ("auth", msg)
+            other_errors.append(msg)
+            if has_more:
+                print(
+                    f"[llm][FALLBACK] {provider.name or idx} ({provider.base_url}) 鉴权失败，切换下一通道: {msg}",
+                    file=sys.stderr,
+                )
+        except LLMError as exc:
+            msg = str(exc)
+            other_errors.append(msg)
+            if has_more:
+                print(
+                    f"[llm][FALLBACK] {provider.name or idx} ({provider.base_url}) 请求失败，切换下一通道: {msg}",
+                    file=sys.stderr,
+                )
+
+    if quota_errors and not other_errors:
+        raise QuotaExhaustedError(quota_errors[-1])
+    if other_errors:
+        raise LLMError(other_errors[-1])
+    raise LLMError("LLM 调用失败，无可用通道")
 
 
 def embed_texts(

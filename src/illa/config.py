@@ -7,6 +7,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import sys
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
@@ -19,6 +20,15 @@ from dotenv import load_dotenv
 from illa.rules.intel import DEFAULT_BROAD_STOP_ENTITIES
 
 WEEKDAYS_ZH = ("星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日")
+
+
+@dataclass(frozen=True)
+class LLMProvider:
+    base_url: str
+    api_key: str
+    model: str = ""
+    extra_headers: dict[str, str] = field(default_factory=dict)
+    name: str = ""
 
 
 @dataclass(frozen=True)
@@ -62,10 +72,33 @@ class Settings:
     correlate_low_freq_max_articles: int = 5
     cleanup_embed_threshold: float = 0.72
     event_brief_cooldown_hours: float = 6.0
+    llm_fallbacks: tuple[LLMProvider, ...] = ()
 
     @property
     def tz(self) -> ZoneInfo:
         return ZoneInfo(self.timezone_name)
+
+    @property
+    def llm_providers(self) -> tuple[LLMProvider, ...]:
+        providers: list[LLMProvider] = []
+        if self.llm_api_key:
+            providers.append(
+                LLMProvider(
+                    base_url=self.llm_base_url,
+                    api_key=self.llm_api_key,
+                    model="",
+                    extra_headers=self.llm_extra_headers,
+                    name="primary",
+                )
+            )
+        for fb in self.llm_fallbacks:
+            if fb.api_key:
+                providers.append(fb)
+        return tuple(providers)
+
+    @property
+    def has_llm(self) -> bool:
+        return bool(self.llm_providers)
 
 
 def sha256_text(text: str) -> str:
@@ -123,6 +156,60 @@ def _load_broad_stop(sources_file: Path) -> frozenset[str]:
     return DEFAULT_BROAD_STOP_ENTITIES
 
 
+_FALLBACK_ENV_RE = re.compile(
+    r"^ILLA_LLM_FALLBACK_([1-9]\d*)_(API_KEY|BASE_URL|MODEL|EXTRA_HEADERS_JSON)$"
+)
+
+
+def _parse_headers_json(raw: str, env_name: str) -> dict[str, str]:
+    text = (raw or "").strip() or "{}"
+    try:
+        parsed = json.loads(text)
+        if isinstance(parsed, dict):
+            return {str(k): str(v) for k, v in parsed.items()}
+        print(f"[config] {env_name} 非 JSON 对象，已忽略", file=sys.stderr)
+    except Exception as exc:
+        print(f"[config] 解析 {env_name} 失败，已忽略: {exc}", file=sys.stderr)
+    return {}
+
+
+def _load_llm_fallbacks(
+    default_base_url: str,
+    default_headers: dict[str, str],
+) -> tuple[LLMProvider, ...]:
+    indices: set[int] = set()
+    for key in os.environ:
+        m = _FALLBACK_ENV_RE.match(key)
+        if m:
+            indices.add(int(m.group(1)))
+    providers: list[LLMProvider] = []
+    for idx in sorted(indices):
+        prefix = f"ILLA_LLM_FALLBACK_{idx}_"
+        api_key = os.environ.get(f"{prefix}API_KEY", "").strip()
+        if not api_key:
+            continue
+        raw_url = os.environ.get(f"{prefix}BASE_URL", "").strip().rstrip("/")
+        base_url = raw_url or default_base_url
+        model = os.environ.get(f"{prefix}MODEL", "").strip()
+        raw_hdr = os.environ.get(f"{prefix}EXTRA_HEADERS_JSON", "").strip()
+        if raw_hdr:
+            extra_headers = _parse_headers_json(raw_hdr, f"{prefix}EXTRA_HEADERS_JSON")
+        elif base_url == default_base_url:
+            extra_headers = dict(default_headers)
+        else:
+            extra_headers = {}
+        providers.append(
+            LLMProvider(
+                base_url=base_url,
+                api_key=api_key,
+                model=model,
+                extra_headers=extra_headers,
+                name=f"fallback_{idx}",
+            )
+        )
+    return tuple(providers)
+
+
 def load_settings(*, data_dir: str | Path | None = None, sources_file: str | Path | None = None) -> Settings:
     env_file = os.environ.get("ILLA_ENV_FILE", ".env")
     if Path(env_file).is_file():
@@ -132,17 +219,15 @@ def load_settings(*, data_dir: str | Path | None = None, sources_file: str | Pat
     s_file = Path(sources_file or os.environ.get("ILLA_SOURCES_FILE", "./sources.yaml")).expanduser().resolve()
 
     base_model = os.environ.get("ILLA_LLM_MODEL", "deepseek-chat").strip() or "deepseek-chat"
-    raw_headers = os.environ.get("ILLA_LLM_EXTRA_HEADERS_JSON", "{}").strip() or "{}"
-    try:
-        parsed_headers = json.loads(raw_headers)
-        if isinstance(parsed_headers, dict):
-            extra_headers = {str(k): str(v) for k, v in parsed_headers.items()}
-        else:
-            print("[config] ILLA_LLM_EXTRA_HEADERS_JSON 非 JSON 对象，已忽略", file=sys.stderr)
-            extra_headers = {}
-    except Exception as exc:
-        print(f"[config] 解析 ILLA_LLM_EXTRA_HEADERS_JSON 失败，已忽略: {exc}", file=sys.stderr)
-        extra_headers = {}
+    llm_base_url = (
+        os.environ.get("ILLA_LLM_BASE_URL", "https://api.openai.com/v1").strip().rstrip("/")
+        or "https://api.openai.com/v1"
+    )
+    extra_headers = _parse_headers_json(
+        os.environ.get("ILLA_LLM_EXTRA_HEADERS_JSON", "{}"),
+        "ILLA_LLM_EXTRA_HEADERS_JSON",
+    )
+    llm_fallbacks = _load_llm_fallbacks(llm_base_url, extra_headers)
 
     raw_dim = os.environ.get("ILLA_EMBED_DIM", "").strip()
     embed_dim = int(raw_dim) if raw_dim.isdigit() and int(raw_dim) > 0 else None
@@ -161,7 +246,7 @@ def load_settings(*, data_dir: str | Path | None = None, sources_file: str | Pat
         locks_dir=d_dir / "locks",
         sources_file=s_file,
         timezone_name=os.environ.get("ILLA_TIMEZONE", "Asia/Shanghai").strip() or "Asia/Shanghai",
-        llm_base_url=(os.environ.get("ILLA_LLM_BASE_URL", "https://api.openai.com/v1").strip().rstrip("/") or "https://api.openai.com/v1"),
+        llm_base_url=llm_base_url,
         llm_api_key=os.environ.get("ILLA_LLM_API_KEY", "").strip(),
         llm_model=base_model,
         translate_model=_opt("ILLA_TRANSLATE_MODEL") or base_model,
@@ -193,6 +278,7 @@ def load_settings(*, data_dir: str | Path | None = None, sources_file: str | Pat
         correlate_low_freq_max_articles=_pos_int("ILLA_CORRELATE_LOW_FREQ_MAX_ARTICLES", 5, min_val=2),
         cleanup_embed_threshold=_pos_float("ILLA_CLEANUP_EMBED_THRESHOLD", 0.72),
         event_brief_cooldown_hours=_nonneg_float("ILLA_EVENT_BRIEF_COOLDOWN_HOURS", 6.0),
+        llm_fallbacks=llm_fallbacks,
     )
 
 
