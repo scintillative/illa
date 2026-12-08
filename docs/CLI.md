@@ -36,10 +36,12 @@ illa run fetch --from 2026-05-01 --to 2026-05-31 --source go_blog
 # 按单环节或指定文章 ID（支持逗号分隔多 ID）补跑/强制重跑
 illa run translate --limit 20
 illa run extract --retry-failed --workers 3
+illa run extract --days 0                    # 突破默认 30 天近期窗口，向更早历史补抽未处理篇目
 illa run extract --article-id 42 --force     # 强制重抽指定文章并触发增量消歧
 illa run extract --dedup-only                # 全库跑一轮实体消歧合并
 illa run extract --reembed                   # 按当前 ILLA_EMBED_MODEL 补全或重算全部叶子向量
 illa run correlate --article-id 42 --force   # 定向重跑指定文章的跨源与篇内说法校验
+illa run correlate --days 0 --limit 30       # 突破默认 30 天窗口限制对更早未对齐篇目做跨源核验
 illa run correlate --limit 30 --force
 ```
 

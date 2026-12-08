@@ -10,7 +10,7 @@ from typing import Any
 
 import numpy as np
 
-from illa.config import Settings, now_utc_iso, parse_iso_utc
+from illa.config import Settings, now_utc, now_utc_iso, parse_iso_utc
 from illa.db import acquire_lock, open_facts
 from illa.intel.refs import is_specific_ref
 from illa.llm import QuotaExhaustedError, chat_json
@@ -759,6 +759,7 @@ def run_correlate(
     limit: int = 20,
     workers: int = 3,
     force: bool = False,
+    recent_days: int | None = None,
 ) -> int:
     """运行跨篇与篇内碰撞，LLM 请求期无写锁，写入执行乐观 content_hash CAS 校验与严格失败保护。"""
     with acquire_lock(settings, "correlate"):
@@ -788,20 +789,30 @@ def run_correlate(
             if article_ids:
                 targets = list(dict.fromkeys(article_ids))
             else:
+                raw_recent = getattr(settings, "correlate_recent_days", 30)
+                eff_recent = (30 if raw_recent is None else int(raw_recent)) if recent_days is None else int(recent_days)
+                cutoff_iso = (
+                    (now_utc() - timedelta(days=eff_recent)).strftime("%Y-%m-%dT%H:%M:%SZ")
+                    if eff_recent > 0
+                    else None
+                )
+                window_sql = " AND effective_at >= ?" if cutoff_iso else ""
+                window_params: tuple[Any, ...] = (cutoff_iso,) if cutoff_iso else ()
+
                 fetch_cap = max(limit * 4, limit + len(disabled_sids) * 10, 100)
                 if force:
                     cand_t = con.execute(
-                        "SELECT article_id, source_id FROM ingest_log WHERE content_hash IS NOT NULL ORDER BY effective_at DESC LIMIT ?",
-                        (fetch_cap,),
+                        f"SELECT article_id, source_id FROM ingest_log WHERE content_hash IS NOT NULL{window_sql} ORDER BY effective_at DESC LIMIT ?",
+                        (*window_params, fetch_cap),
                     ).fetchall()
                 else:
                     cand_t = con.execute(
-                        """
+                        f"""
                         SELECT article_id, source_id FROM ingest_log
-                        WHERE content_hash IS NOT NULL AND correlated_hash IS NOT content_hash
+                        WHERE content_hash IS NOT NULL AND correlated_hash IS NOT content_hash{window_sql}
                         ORDER BY effective_at DESC LIMIT ?
                         """,
-                        (fetch_cap,),
+                        (*window_params, fetch_cap),
                     ).fetchall()
                 targets = []
                 for r in cand_t:

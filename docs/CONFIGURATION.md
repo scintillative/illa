@@ -63,6 +63,7 @@
 | `ILLA_EVENT_BRIEF_COOLDOWN_HOURS` | 热点事件简报 LLM 润色冷却小时数（冷却期内除非新增冲突边或独立信源跳增 `>= 2`，否则直接复用） | `6.0` |
 | `ILLA_SUMMARY_MAX_CHARS` / `ILLA_SUMMARY_CHUNK_CHARS` | 超长文切换分段摘要再汇总的阈值与单段上限 | `30000` / `24000` |
 | `ILLA_EXTRACT_CHUNK_CHARS` / `ILLA_SPECULATION_CHUNK_CHARS` | 事实树抽取与预测抽取的长文分段单段字符上限 | `28000` / `12000` |
+| `ILLA_EXTRACT_WINDOW_DAYS` / `ILLA_CORRELATE_RECENT_DAYS` | 增量抽取与增量核验只处理的近期天数窗口（`0` 表示不限历史回溯） | `30` / `30` |
 
 ---
 

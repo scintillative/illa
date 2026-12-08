@@ -6,10 +6,11 @@ import concurrent.futures
 import json
 import re
 import sqlite3
+from datetime import timedelta
 from typing import Any
 from urllib.parse import urlparse
 
-from illa.config import Settings, format_local_for_prompt, now_utc_iso, sha256_text
+from illa.config import Settings, format_local_for_prompt, now_utc, now_utc_iso, sha256_text
 from illa.db import acquire_lock, open_content, open_facts
 from illa.ingest.clean import is_truncated_stub, preprocess_html_inline_links
 from illa.intel.embed import embed_missing_for_articles
@@ -653,6 +654,7 @@ def run_extract(
     retry_failed: bool = False,
     workers: int = 3,
     force: bool = False,
+    window_days: int | None = None,
 ) -> list[int]:
     """增量/指定文章抽取事实树并生成 Leaf Embedding（无长事务锁，游标分页绝不饿死历史/回拉队列）。"""
     with acquire_lock(settings, "extract"):
@@ -693,7 +695,7 @@ def run_extract(
                         c_hash = sha256_text(cleaned)
                         prev = log_map.get(aid)
                         if prev and not force:
-                            if prev["content_hash"] == c_hash and prev["extractor_id"] == ext_id:
+                            if prev["content_hash"] == c_hash:
                                 continue
                             if not retry_failed and prev["fail_hash"] == c_hash and int(prev["fail_count"] or 0) >= 2:
                                 continue
@@ -720,32 +722,42 @@ def run_extract(
                         )
                     _consider_rows(candidates)
                 elif limit > 0:
+                    raw_win = getattr(settings, "extract_window_days", 30)
+                    eff_window = (30 if raw_win is None else int(raw_win)) if window_days is None else int(window_days)
+                    cutoff_iso = (
+                        (now_utc() - timedelta(days=eff_window)).strftime("%Y-%m-%dT%H:%M:%SZ")
+                        if eff_window > 0
+                        else None
+                    )
+                    window_sql = " AND a.effective_at >= ?" if cutoff_iso else ""
+                    window_params: tuple[Any, ...] = (cutoff_iso,) if cutoff_iso else ()
+
                     page_size = 100
                     cursor_eff: str | None = None
                     cursor_id: int | None = None
                     while len(todo) < limit:
                         if cursor_eff is None:
                             light_page = content_ro.execute(
-                                """
+                                f"""
                                 SELECT a.id, a.effective_at, a.content_updated_at
                                 FROM articles a JOIN sources s ON s.id = a.source_id
-                                WHERE a.content_state != 'pruned' AND s.intel_enabled = 1
+                                WHERE a.content_state != 'pruned' AND s.intel_enabled = 1{window_sql}
                                 ORDER BY a.effective_at DESC, a.id DESC
                                 LIMIT ?
                                 """,
-                                (page_size,),
+                                (*window_params, page_size),
                             ).fetchall()
                         else:
                             light_page = content_ro.execute(
-                                """
+                                f"""
                                 SELECT a.id, a.effective_at, a.content_updated_at
                                 FROM articles a JOIN sources s ON s.id = a.source_id
-                                WHERE a.content_state != 'pruned' AND s.intel_enabled = 1
+                                WHERE a.content_state != 'pruned' AND s.intel_enabled = 1{window_sql}
                                   AND (a.effective_at < ? OR (a.effective_at = ? AND a.id < ?))
                                 ORDER BY a.effective_at DESC, a.id DESC
                                 LIMIT ?
                                 """,
-                                (cursor_eff, cursor_eff, cursor_id, page_size),
+                                (*window_params, cursor_eff, cursor_eff, cursor_id, page_size),
                             ).fetchall()
                         if not light_page:
                             break
@@ -758,7 +770,7 @@ def run_extract(
                         for lr in light_page:
                             aid = int(lr["id"])
                             prev = log_map.get(aid)
-                            if not force and prev and prev["content_hash"] and prev["extractor_id"] == ext_id:
+                            if not force and prev and prev["content_hash"]:
                                 cu = lr["content_updated_at"]
                                 if not cu or str(cu) <= str(prev["processed_at"] or ""):
                                     continue

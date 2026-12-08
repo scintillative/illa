@@ -45,8 +45,12 @@ def _cmd_run_inner(args: argparse.Namespace) -> None:
         raise SystemExit("--batch-size 必须 >= 1")
     if args.limit is not None and args.limit < 1:
         raise SystemExit("--limit 必须 >= 1")
+    if args.days is not None and args.days < 0:
+        raise SystemExit("--days 必须 >= 0")
     settings = load_settings(data_dir=args.data_dir, sources_file=args.sources)
     stage = args.stage
+    if stage == "fetch" and args.days is not None and args.days < 1:
+        raise SystemExit("fetch 阶段 --days 必须 >= 1")
     aid_list = _parse_cli_ids(getattr(args, "article_ids", None)) or None
 
     if stage == "plugins":
@@ -73,7 +77,7 @@ def _cmd_run_inner(args: argparse.Namespace) -> None:
             source_id=args.source,
             from_date=args.from_date,
             to_date=args.to_date,
-            days=args.days,
+            days=args.days if (args.days is not None and args.days > 0) else None,
             limit=args.limit,
             workers=args.workers,
         )
@@ -115,6 +119,7 @@ def _cmd_run_inner(args: argparse.Namespace) -> None:
                 workers=args.workers,
                 force=args.force,
                 article_ids=aid_list,
+                window_days=args.days,
             )
             if done_ids:
                 run_entity_cleanup(
@@ -133,6 +138,7 @@ def _cmd_run_inner(args: argparse.Namespace) -> None:
             workers=args.workers,
             force=args.force,
             article_ids=aid_list,
+            recent_days=args.days,
         )
         print(f"[correlate] 本轮新增关系边: {edges}")
 
@@ -370,7 +376,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--limit", type=int, default=None, help="最多处理篇数")
     p_run.add_argument("--from", dest="from_date", default=None, help="回拉起始日期 YYYY-MM-DD")
     p_run.add_argument("--to", dest="to_date", default=None, help="回拉结束日期 YYYY-MM-DD")
-    p_run.add_argument("--days", type=int, default=None, help="回拉最近 N 天")
+    p_run.add_argument("--days", type=int, default=None, help="最近 N 天（fetch 回拉 >=1；extract/correlate 传 0 表示不限历史）")
     p_run.add_argument("--skip-translation", action="store_true", help="跳过翻译与双速览")
     p_run.add_argument("--retry-failed", action="store_true", help="重试此前失败篇目")
     p_run.add_argument("--workers", type=int, default=3, help="并发数")

@@ -7,7 +7,9 @@ from unittest.mock import patch
 
 import pytest
 
-from illa.config import load_settings
+from datetime import timedelta
+
+from illa.config import load_settings, now_utc, now_utc_iso
 from illa.db import open_content, open_facts
 from illa.http_safe import is_public_ip, is_safe_public_url
 from illa.ingest.clean import sha256_text
@@ -39,26 +41,28 @@ def test_extract_pagination_no_starvation(tmp_path: Path) -> None:
     s = _make_settings(tmp_path)
     c = open_content(s)
     f = open_facts(s)
+    base_now = now_utc()
     with c:
         c.execute(
-            "INSERT INTO sources(id, name, kind, url, publisher_mode, created_at, updated_at) VALUES ('s1', 'Src1', 'rss', 'https://example.com/rss', 'media_or_aggregator', '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z')"
+            "INSERT INTO sources(id, name, kind, url, publisher_mode, created_at, updated_at) VALUES ('s1', 'Src1', 'rss', 'https://example.com/rss', 'media_or_aggregator', ?, ?)",
+            (now_utc_iso(), now_utc_iso()),
         )
-        # 插入 75 篇，前 74 篇较新且已在 ingest_log 抽完，第 75 篇较老且未抽（历史回拉）
+        # 插入 75 篇，前 74 篇较新且已在 ingest_log 抽完，第 75 篇较老且未抽（窗口内回拉队列）
         for idx in range(1, 76):
-            eff = f"2026-11-{30 - (idx // 3):02d}T{23 - (idx % 24):02d}:00:00Z"
+            eff = (base_now - timedelta(hours=idx)).strftime("%Y-%m-%dT%H:%M:%SZ")
             body = f"Article body number {idx} with enough length for extraction testing and validation." * 2
             c.execute(
                 """
                 INSERT INTO articles(id, source_id, guid, title, link, content_text, content_source, content_hash, ingest_mode, content_state, published_at, effective_at, created_at)
-                VALUES (?, 's1', ?, ?, ?, ?, 'rss', ?, 'backfill', 'full', ?, ?, '2026-11-01T00:00:00Z')
+                VALUES (?, 's1', ?, ?, ?, ?, 'rss', ?, 'backfill', 'full', ?, ?, ?)
                 """,
-                (idx, f"g{idx}", f"Title {idx}", f"https://example.com/{idx}", body, sha256_text(body), eff, eff),
+                (idx, f"g{idx}", f"Title {idx}", f"https://example.com/{idx}", body, sha256_text(body), eff, eff, now_utc_iso()),
             )
     with f:
         ext_id = f"{s.extract_model}:v2.2"
         for idx in range(1, 75):
             body = f"Article body number {idx} with enough length for extraction testing and validation." * 2
-            eff = f"2026-11-{30 - (idx // 3):02d}T{23 - (idx % 24):02d}:00:00Z"
+            eff = (base_now - timedelta(hours=idx)).strftime("%Y-%m-%dT%H:%M:%SZ")
             f.execute(
                 """
                 INSERT INTO ingest_log(article_id, source_id, source_name, publisher_mode, title, article_url, published_at, effective_at, ingest_mode, content_hash, extractor_id, processed_at)
@@ -96,18 +100,19 @@ def test_extract_pagination_no_starvation(tmp_path: Path) -> None:
 def test_correlate_failed_pair_keeps_correlated_hash_null(tmp_path: Path) -> None:
     s = _make_settings(tmp_path)
     f = open_facts(s)
+    now_ts = now_utc_iso()
     with f:
         for aid, url in ((1, "https://example.com/shared-ref"), (2, "https://example.com/shared-ref")):
             f.execute(
                 """
                 INSERT INTO ingest_log(article_id, source_id, source_name, publisher_mode, title, article_url, published_at, effective_at, ingest_mode, content_hash, correlated_hash, extractor_id, processed_at)
-                VALUES (?, ?, ?, 'media_or_aggregator', ?, ?, '2026-11-28T00:00:00Z', '2026-11-28T00:00:00Z', 'live', ?, NULL, 'm', '2026-11-28T00:00:00Z')
+                VALUES (?, ?, ?, 'media_or_aggregator', ?, ?, ?, ?, 'live', ?, NULL, 'm', ?)
                 """,
-                (aid, f"s{aid}", f"S{aid}", f"T{aid}", f"https://s{aid}.com/{aid}", f"hash-{aid}"),
+                (aid, f"s{aid}", f"S{aid}", f"T{aid}", f"https://s{aid}.com/{aid}", now_ts, now_ts, f"hash-{aid}", now_ts),
             )
             cur = f.execute(
-                "INSERT INTO claims(article_id, parent_id, path_key, node_code, node_role, is_firsthand, speaker, content, created_at) VALUES (?, NULL, ?, '1', 'leaf', 0, 'Spk', ?, '2026-11-28T00:00:00Z')",
-                (aid, f"pk-{aid}", f"Claim {aid}"),
+                "INSERT INTO claims(article_id, parent_id, path_key, node_code, node_role, is_firsthand, speaker, content, created_at) VALUES (?, NULL, ?, '1', 'leaf', 0, 'Spk', ?, ?)",
+                (aid, f"pk-{aid}", f"Claim {aid}", now_ts),
             )
             f.execute(
                 "INSERT INTO claim_refs(article_id, claim_id, ref_type, ref_value) VALUES (?, ?, 'url', 'example.com/shared-ref')",
@@ -127,18 +132,19 @@ def test_correlate_failed_pair_keeps_correlated_hash_null(tmp_path: Path) -> Non
 def test_correlate_cas_skip_prevents_dirty_mark(tmp_path: Path) -> None:
     s = _make_settings(tmp_path)
     f = open_facts(s)
+    now_ts = now_utc_iso()
     with f:
         for aid in (1, 2):
             f.execute(
                 """
                 INSERT INTO ingest_log(article_id, source_id, source_name, publisher_mode, title, article_url, published_at, effective_at, ingest_mode, content_hash, correlated_hash, extractor_id, processed_at)
-                VALUES (?, ?, ?, 'media_or_aggregator', ?, ?, '2026-11-28T00:00:00Z', '2026-11-28T00:00:00Z', 'live', ?, NULL, 'm', '2026-11-28T00:00:00Z')
+                VALUES (?, ?, ?, 'media_or_aggregator', ?, ?, ?, ?, 'live', ?, NULL, 'm', ?)
                 """,
-                (aid, f"s{aid}", f"S{aid}", f"T{aid}", f"https://s{aid}.com/{aid}", f"hash-{aid}"),
+                (aid, f"s{aid}", f"S{aid}", f"T{aid}", f"https://s{aid}.com/{aid}", now_ts, now_ts, f"hash-{aid}", now_ts),
             )
             cur = f.execute(
-                "INSERT INTO claims(article_id, parent_id, path_key, node_code, node_role, is_firsthand, speaker, content, created_at) VALUES (?, NULL, ?, '1', 'leaf', 0, 'Spk', ?, '2026-11-28T00:00:00Z')",
-                (aid, f"pk-{aid}", f"Claim {aid}"),
+                "INSERT INTO claims(article_id, parent_id, path_key, node_code, node_role, is_firsthand, speaker, content, created_at) VALUES (?, NULL, ?, '1', 'leaf', 0, 'Spk', ?, ?)",
+                (aid, f"pk-{aid}", f"Claim {aid}", now_ts),
             )
             f.execute(
                 "INSERT INTO claim_refs(article_id, claim_id, ref_type, ref_value) VALUES (?, ?, 'url', 'example.com/shared-cas')",
@@ -600,3 +606,156 @@ def test_contradiction_second_pass_verification(tmp_path: Path) -> None:
     kept_contra = [r for r in out2 if r["relation_type"] == "contradicts"][0]
     assert kept_contra["from_claim_id"] == 3 and kept_contra["to_claim_id"] == 4
     assert kept_contra["focus_point"] == "某党赢得的席位数"
+
+
+def test_extract_no_auto_reextract_on_model_change_and_window_cutoff(tmp_path: Path) -> None:
+    """更换模型名/版本不触发自动重洗，且超窗历史未抽旧文在增量抽取/碰撞中自动跳过。"""
+    s = _make_settings(tmp_path)
+    c = open_content(s)
+    f = open_facts(s)
+    now_dt = now_utc()
+    recent_ts = (now_dt - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    old_ts = (now_dt - timedelta(days=60)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    recent_body = "Recent article body long enough to pass stub gate for extraction verification test." * 2
+    old_body = "Very old historical article body long enough to pass stub gate if ever reached." * 2
+    with c:
+        c.execute(
+            "INSERT INTO sources(id, name, kind, url, publisher_mode, created_at, updated_at) VALUES ('s1', 'Src1', 'rss', 'https://example.com/rss', 'media_or_aggregator', ?, ?)",
+            (recent_ts, recent_ts),
+        )
+        c.execute(
+            """
+            INSERT INTO articles(id, source_id, guid, title, link, content_text, content_source, content_hash, ingest_mode, content_state, published_at, effective_at, created_at)
+            VALUES (1, 's1', 'g1', 'Recent', 'https://example.com/1', ?, 'rss', ?, 'live', 'full', ?, ?, ?)
+            """,
+            (recent_body, sha256_text(recent_body), recent_ts, recent_ts, recent_ts),
+        )
+        c.execute(
+            """
+            INSERT INTO articles(id, source_id, guid, title, link, content_text, content_source, content_hash, ingest_mode, content_state, published_at, effective_at, created_at)
+            VALUES (2, 's1', 'g2', 'Old Backlog', 'https://example.com/2', ?, 'backfill', ?, 'backfill', 'full', ?, ?, ?)
+            """,
+            (old_body, sha256_text(old_body), old_ts, old_ts, old_ts),
+        )
+    c.close()
+    f.close()
+
+    calls: list[str] = []
+
+    def fake_extract_llm(_settings, art, *, cleaned=None):
+        calls.append(str(art["title"]))
+        return (
+            "raw",
+            [
+                {
+                    "node_code": "1",
+                    "parent_code": "0",
+                    "effective_code": "1",
+                    "effective_role": "leaf",
+                    "is_firsthand": 0,
+                    "speaker": "Src1",
+                    "speaker_type": "org",
+                    "event_time": None,
+                    "content": f"Fact for {art['title']}",
+                }
+            ],
+            0,
+        )
+
+    # 1. 增量抽只处理窗口内文章（#1），跳过 60 天前历史积压（#2）
+    with patch("illa.intel.extract._call_extract_llm", side_effect=fake_extract_llm):
+        done1 = run_extract(s, limit=10, workers=1)
+    assert done1 == [1]
+    assert calls == ["Recent"]
+
+    # 2. 切换 extract_model（例如直连模型改为代理池别名），无 force 且正文未改时绝不自动重洗
+    s_new_model = dataclasses.replace(s, extract_model="alt-extract-model")
+    with patch("illa.intel.extract._call_extract_llm", side_effect=fake_extract_llm):
+        done2 = run_extract(s_new_model, limit=10, workers=1)
+    assert done2 == []
+    assert calls == ["Recent"]
+
+    # 3. 只有显式传 force=True 才会重洗窗口内文章
+    with patch("illa.intel.extract._call_extract_llm", side_effect=fake_extract_llm):
+        done3 = run_extract(s_new_model, limit=10, workers=1, force=True)
+    assert done3 == [1]
+    assert calls == ["Recent", "Recent"]
+
+    # 4. 指定 article_ids 或显式 window_days=0 时才补历史未抽旧文（#2）
+    with patch("illa.intel.extract._call_extract_llm", side_effect=fake_extract_llm):
+        done_by_id = run_extract(s_new_model, article_ids=[2], workers=1)
+    assert done_by_id == [2]
+    # 清回 #2 抽取记录再测 window_days=0 放行路径
+    f_reset = open_facts(s_new_model)
+    with f_reset:
+        f_reset.execute("DELETE FROM claims WHERE article_id = 2")
+        f_reset.execute("DELETE FROM ingest_log WHERE article_id = 2")
+    f_reset.close()
+    with patch("illa.intel.extract._call_extract_llm", side_effect=fake_extract_llm):
+        done4 = run_extract(s_new_model, limit=10, workers=1, window_days=0)
+    assert done4 == [2]
+
+    # 5. correlate 默认仅处理 recent_days 窗口内未对齐文章：刚补抽的 60 天前 #2 不会被增量 correlate 自动扫起
+    f2 = open_facts(s_new_model)
+    with f2:
+        f2.execute("UPDATE ingest_log SET correlated_hash = content_hash WHERE article_id = 1")
+    f2.close()
+    with patch("illa.intel.correlate.find_candidates_for_article", side_effect=AssertionError("超窗历史文不应进增量碰撞")):
+        assert run_correlate(s_new_model, limit=10, workers=1) == 0
+
+    # 6. 显式 recent_days=0 或 article_ids=[2] 时放行超窗历史文章进入 correlate
+    with patch("illa.intel.correlate.find_candidates_for_article", return_value=[]):
+        run_correlate(s_new_model, limit=10, workers=1, recent_days=0)
+    f3 = open_facts(s_new_model, readonly=True)
+    row_after_zero = f3.execute("SELECT correlated_hash, content_hash FROM ingest_log WHERE article_id = 2").fetchone()
+    f3.close()
+    assert row_after_zero["correlated_hash"] == row_after_zero["content_hash"]
+
+    f4 = open_facts(s_new_model)
+    with f4:
+        f4.execute("UPDATE ingest_log SET correlated_hash = NULL WHERE article_id = 2")
+    f4.close()
+    with patch("illa.intel.correlate.find_candidates_for_article", return_value=[]):
+        run_correlate(s_new_model, article_ids=[2], workers=1)
+    f5 = open_facts(s_new_model, readonly=True)
+    row_after_aid = f5.execute("SELECT correlated_hash, content_hash FROM ingest_log WHERE article_id = 2").fetchone()
+    f5.close()
+    assert row_after_aid["correlated_hash"] == row_after_aid["content_hash"]
+
+
+def test_window_env_config_and_cli_days_validation(tmp_path: Path, monkeypatch) -> None:
+    """校验 ILLA_EXTRACT_WINDOW_DAYS / ILLA_CORRELATE_RECENT_DAYS 解析与 CLI --days 边界校验。"""
+    from illa.cli import build_parser
+
+    monkeypatch.setenv("ILLA_ENV_FILE", str(tmp_path / "nonexistent.env"))
+    monkeypatch.setenv("ILLA_EXTRACT_WINDOW_DAYS", "0")
+    monkeypatch.setenv("ILLA_CORRELATE_RECENT_DAYS", "-5")
+    s1 = load_settings(data_dir=tmp_path / "cfg1", sources_file=tmp_path / "s1.yaml")
+    assert s1.extract_window_days == 0
+    assert s1.correlate_recent_days == 30  # 负数回退默认值
+
+    monkeypatch.setenv("ILLA_EXTRACT_WINDOW_DAYS", "abc")
+    monkeypatch.setenv("ILLA_CORRELATE_RECENT_DAYS", "12")
+    s2 = load_settings(data_dir=tmp_path / "cfg2", sources_file=tmp_path / "s2.yaml")
+    assert s2.extract_window_days == 30  # 非法字符串回退默认值
+    assert s2.correlate_recent_days == 12
+
+    ap = build_parser()
+    with pytest.raises(SystemExit):
+        ap.parse_args(["run", "all", "--days", "-1"]).func(ap.parse_args(["run", "all", "--days", "-1"]))
+    with pytest.raises(SystemExit):
+        ap.parse_args(["run", "fetch", "--days", "0"]).func(ap.parse_args(["run", "fetch", "--days", "0"]))
+
+    # run all --days 0 时不向 run_fetch 传递 days=0（避免过滤掉全部实时文章），同时放行 extract/correlate 历史窗口
+    seen: dict[str, object] = {}
+    with (
+        patch("illa.ingest.collector.run_fetch", side_effect=lambda _s, **kw: seen.setdefault("fetch_days", kw.get("days")) or 0),
+        patch("illa.reader.translate.run_translate", return_value=0),
+        patch("illa.intel.extract.run_extract", side_effect=lambda _s, **kw: seen.setdefault("extract_days", kw.get("window_days")) or []),
+        patch("illa.intel.correlate.run_correlate", side_effect=lambda _s, **kw: seen.setdefault("correlate_days", kw.get("recent_days")) or 0),
+        patch("illa.intel.events.build_events", return_value=0),
+    ):
+        args = ap.parse_args(["--data-dir", str(tmp_path / "cli_data"), "run", "all", "--days", "0"])
+        args.func(args)
+    assert seen == {"fetch_days": None, "extract_days": 0, "correlate_days": 0}

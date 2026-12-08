@@ -63,6 +63,8 @@ class Settings:
     summary_chunk_chars: int = 24000
     extract_chunk_chars: int = 28000
     speculation_chunk_chars: int = 12000
+    extract_window_days: int = 30
+    correlate_recent_days: int = 30
     correlate_window_days: int = 14
     correlate_sim_threshold: float = 0.72
     correlate_top_k_cross: int = 2
@@ -136,6 +138,10 @@ def _pos_int(key: str, default: int, *, min_val: int = 1) -> int:
         return val if val >= min_val else default
     except ValueError:
         return default
+
+
+def _nonneg_int(key: str, default: int) -> int:
+    return _pos_int(key, default, min_val=0)
 
 
 def _load_broad_stop(sources_file: Path) -> frozenset[str]:
@@ -269,6 +275,8 @@ def load_settings(*, data_dir: str | Path | None = None, sources_file: str | Pat
         summary_chunk_chars=_pos_int("ILLA_SUMMARY_CHUNK_CHARS", 24000, min_val=1000),
         extract_chunk_chars=_pos_int("ILLA_EXTRACT_CHUNK_CHARS", 28000, min_val=2000),
         speculation_chunk_chars=_pos_int("ILLA_SPECULATION_CHUNK_CHARS", 12000, min_val=1000),
+        extract_window_days=_nonneg_int("ILLA_EXTRACT_WINDOW_DAYS", 30),
+        correlate_recent_days=_nonneg_int("ILLA_CORRELATE_RECENT_DAYS", 30),
         correlate_window_days=_pos_int("ILLA_CORRELATE_WINDOW_DAYS", 14, min_val=1),
         correlate_sim_threshold=_pos_float("ILLA_CORRELATE_SIM_THRESHOLD", 0.72),
         correlate_top_k_cross=_pos_int("ILLA_CORRELATE_TOP_K_CROSS", 2, min_val=1),
