@@ -13,6 +13,8 @@ def _isolate_test_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     for key in (
         "ILLA_LLM_API_KEY",
         "ILLA_EMBED_API_KEY",
+        "ILLA_DECISION_MODEL",
+        "ILLA_DECISION_API_KEY",
         "ILLA_WEB_PASSWORD",
         "ILLA_WEB_TRUSTED_PROXIES",
         "ILLA_PROMPTS_DIR",

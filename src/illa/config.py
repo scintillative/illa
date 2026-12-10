@@ -75,10 +75,22 @@ class Settings:
     cleanup_embed_threshold: float = 0.72
     event_brief_cooldown_hours: float = 6.0
     llm_fallbacks: tuple[LLMProvider, ...] = ()
+    # 可选决策模型（System One 协议，如 OpenCode jev-1.13-free / gemini-decision-1）
+    decision_base_url: str = "https://opencode.ai/inference/systemone/v1"
+    decision_api_key: str = ""
+    decision_model: str = ""
+    decision_timeout: float = 20.0
+    decision_correlate_gate_threshold: float = 0.15
+    decision_cleanup_merge_threshold: float = 0.85
+    decision_cleanup_skip_threshold: float = 0.15
 
     @property
     def tz(self) -> ZoneInfo:
         return ZoneInfo(self.timezone_name)
+
+    @property
+    def has_decision(self) -> bool:
+        return bool(self.decision_model and self.decision_base_url)
 
     @property
     def llm_providers(self) -> tuple[LLMProvider, ...]:
@@ -287,6 +299,16 @@ def load_settings(*, data_dir: str | Path | None = None, sources_file: str | Pat
         cleanup_embed_threshold=_pos_float("ILLA_CLEANUP_EMBED_THRESHOLD", 0.72),
         event_brief_cooldown_hours=_nonneg_float("ILLA_EVENT_BRIEF_COOLDOWN_HOURS", 6.0),
         llm_fallbacks=llm_fallbacks,
+        decision_base_url=(
+            os.environ.get("ILLA_DECISION_BASE_URL", "https://opencode.ai/inference/systemone/v1").strip().rstrip("/")
+            or "https://opencode.ai/inference/systemone/v1"
+        ),
+        decision_api_key=os.environ.get("ILLA_DECISION_API_KEY", "").strip(),
+        decision_model=os.environ.get("ILLA_DECISION_MODEL", "").strip(),
+        decision_timeout=_pos_float("ILLA_DECISION_TIMEOUT", 20.0),
+        decision_correlate_gate_threshold=min(1.0, _nonneg_float("ILLA_DECISION_CORRELATE_GATE_THRESHOLD", 0.15)),
+        decision_cleanup_merge_threshold=min(1.0, max(0.5, _pos_float("ILLA_DECISION_CLEANUP_MERGE_THRESHOLD", 0.85))),
+        decision_cleanup_skip_threshold=min(0.5, _nonneg_float("ILLA_DECISION_CLEANUP_SKIP_THRESHOLD", 0.15)),
     )
 
 

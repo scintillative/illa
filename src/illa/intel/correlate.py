@@ -5,6 +5,7 @@ from __future__ import annotations
 import concurrent.futures
 import re
 import sqlite3
+import threading
 from datetime import timedelta
 from typing import Any
 
@@ -13,7 +14,7 @@ import numpy as np
 from illa.config import Settings, now_utc, now_utc_iso, parse_iso_utc
 from illa.db import acquire_lock, open_facts
 from illa.intel.refs import is_specific_ref
-from illa.llm import QuotaExhaustedError, chat_json
+from illa.llm import QuotaExhaustedError, chat_json, decide_systemone
 from illa.prompts import load_prompt
 from illa.rules.intel import (
     GENERIC_NOISE_ENTITIES,
@@ -1002,10 +1003,51 @@ def run_correlate(
         cross_prompt = load_prompt("correlate_cross", settings.prompts_dir)
         intra_prompt = load_prompt("correlate_intra", settings.prompts_dir)
         quota_exc: QuotaExhaustedError | None = None
+        gate_lock = threading.Lock()
+        gate_stats = {"checked": 0, "dropped": 0}
+        gate_threshold = float(getattr(settings, "decision_correlate_gate_threshold", 0.15))
+
+        def _decision_gate_allows(rsn: str, ta: str, tb: str) -> bool:
+            if not getattr(settings, "has_decision", False) or gate_threshold <= 0.0:
+                return True
+            # 确定性硬锚点（CVE/公文文号/版本标签/特定 URL）始终放行给大模型精判
+            if "硬锚点(" in rsn:
+                return True
+            ta_s = ta[:3500] + ("\n...(truncated)" if len(ta) > 3500 else "")
+            tb_s = tb[:3500] + ("\n...(truncated)" if len(tb) > 3500 else "")
+            answers = decide_systemone(
+                settings,
+                f"{ta_s}\n\n---\n\n{tb_s}",
+                {
+                    "has_relation": {
+                        "type": "noul",
+                        "instructions": (
+                            "这两篇文章的事实节点是否涉及同一具体新闻事件或同一客观事实"
+                            "（包括一手发布与媒体转述、同源报道、多源印证、后续进展更新或事实冲突），"
+                            "而不是毫无关联的两件事？"
+                        ),
+                    }
+                },
+            )
+            if not answers:
+                return True
+            raw_p = (answers.get("has_relation") or {}).get("noul")
+            try:
+                prob = float(raw_p)
+            except (TypeError, ValueError):
+                return True
+            with gate_lock:
+                gate_stats["checked"] += 1
+                if prob < gate_threshold:
+                    gate_stats["dropped"] += 1
+                    return False
+            return True
 
         def _eval_pair(job: tuple[int, int, str, str, str, tuple[str, str, str], tuple[str, str, str], dict[int, dict[str, Any]]]):
             a, b, rsn, ta, tb, snap_a, snap_b, meta = job
             try:
+                if not _decision_gate_allows(rsn, ta, tb):
+                    return a, b, snap_a, snap_b, rsn, meta, [], None, None
                 obj, _ = chat_json(
                     settings,
                     [
@@ -1074,6 +1116,12 @@ def run_correlate(
                     intra_results.append(res[:-1])
         finally:
             pool.shutdown(wait=not aborted, cancel_futures=aborted)
+
+        if gate_stats["checked"] > 0:
+            print(
+                f"[correlate][decision] 门卫拦截 {gate_stats['dropped']}/{gate_stats['checked']} 对无关候选"
+                f" (model={settings.decision_model}, th<{gate_threshold:.2f})"
+            )
 
         def _insert_relations(
             conn: sqlite3.Connection,

@@ -14,7 +14,7 @@ import numpy as np
 from illa.config import Settings, now_utc_iso, sha256_text
 from illa.db import acquire_lock, open_facts
 from illa.intel.entities import merge_entity_into, prune_orphan_entities, resolve_root_entity
-from illa.llm import QuotaExhaustedError, chat_json, embed_texts
+from illa.llm import QuotaExhaustedError, chat_json, decide_systemone, embed_texts
 from illa.prompts import load_prompt
 from illa.rules.intel import CLEANUP_STOP_KEYS as _STOP_KEYS, SCOPED_SUFFIX_RE as _SCOPED_RE
 
@@ -400,8 +400,12 @@ def run_entity_cleanup(
                 return 0
 
             entity_vecs = _ensure_entity_embeddings(settings, con, rows)
+            dec_model_tag = settings.decision_model if getattr(settings, "has_decision", False) else ""
+            dec_merge_th = float(getattr(settings, "decision_cleanup_merge_threshold", 0.85))
+            dec_skip_th = float(getattr(settings, "decision_cleanup_skip_threshold", 0.15))
             env_tag = sha256_text(
                 f"{settings.cleanup_model}|{sys_prompt}|{bool(entity_vecs)}|{embed_th:.3f}"
+                f"|{dec_model_tag}|{dec_merge_th:.2f}|{dec_skip_th:.2f}"
             )[:8]
             batches, batch_sig_maps, all_active_sigs = _build_candidate_batches(
                 rows,
@@ -427,12 +431,180 @@ def run_entity_cleanup(
         total_batches = len(batches)
         persisted_sigs: set[str] = set(seen_sigs & all_active_sigs)
 
+        def _decision_triage_batch(
+            batch_rows: list[dict[str, Any]],
+            sig_map: dict[str, set[int]],
+        ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int]:
+            """用决策模型对同分量候选对做三区判定（稳合/稳分/灰区），返回 (自动合并列表, 留给LLM的灰区行, 决策对数)。"""
+            if not getattr(settings, "has_decision", False) or dec_skip_th >= dec_merge_th:
+                return [], batch_rows, 0
+
+            row_by_id = {int(r["id"]): r for r in batch_rows}
+            auto_merges: list[dict[str, Any]] = []
+            llm_eid_set: set[int] = set()
+            total_checked = 0
+
+            components = list(sig_map.values()) if sig_map else [{int(r["id"]) for r in batch_rows}]
+            for comp_eids in components:
+                comp_rows = sorted(
+                    (row_by_id[eid] for eid in comp_eids if eid in row_by_id),
+                    key=lambda x: int(x["id"]),
+                )
+                if len(comp_rows) < 2:
+                    continue
+
+                # 构造分量上下文（单次传入，多题共享输入）
+                state_lines = [f"实体类型: {comp_rows[0]['entity_type']}"]
+                for r in comp_rows:
+                    sample = str(r.get("sample") or "")[:120].replace("\n", " ")
+                    aliases = ", ".join(a for a in str(r.get("aliases") or "").split(_ALIAS_SEP) if a)
+                    line = f"- id={r['id']} | 名称={r['canonical_name']}"
+                    if aliases:
+                        line += f" | 已知别名={aliases}"
+                    if sample:
+                        line += f" | 例句={sample}"
+                    state_lines.append(line)
+                state_text = "\n".join(state_lines)
+
+                pairs: list[tuple[dict[str, Any], dict[str, Any]]] = []
+                for i in range(len(comp_rows)):
+                    for j in range(i + 1, len(comp_rows)):
+                        if comp_rows[i]["entity_type"] == comp_rows[j]["entity_type"]:
+                            pairs.append((comp_rows[i], comp_rows[j]))
+                if not pairs:
+                    continue
+
+                comp_failed = False
+                pair_scores: list[tuple[int, int, float]] = []
+                for p_start in range(0, len(pairs), 28):
+                    chunk_pairs = pairs[p_start : p_start + 28]
+                    questions: dict[str, dict[str, Any]] = {}
+                    key_to_pair: dict[str, tuple[int, int]] = {}
+                    for ra, rb in chunk_pairs:
+                        ida, idb = int(ra["id"]), int(rb["id"])
+                        qkey = f"p_{ida}_{idb}"
+                        key_to_pair[qkey] = (ida, idb)
+                        questions[qkey] = {
+                            "type": "noul",
+                            "instructions": (
+                                f"id={ida}（{ra['canonical_name']}）与 id={idb}（{rb['canonical_name']}）"
+                                "是否 100% 指代现实世界中的同一个具体实体（如中英文全称、简称、官方译名、不同写法）？"
+                                "严禁将公司与旗下产品、母公司与独立子公司、不同型号/版本产品、或群体泛称与单个人物判为同一实体。"
+                            ),
+                        }
+                    answers = decide_systemone(settings, state_text, questions)
+                    if not answers:
+                        comp_failed = True
+                        break
+                    for qkey, (ida, idb) in key_to_pair.items():
+                        raw_p = (answers.get(qkey) or {}).get("noul")
+                        try:
+                            prob = float(raw_p)
+                        except (TypeError, ValueError):
+                            comp_failed = True
+                            break
+                        pair_scores.append((ida, idb, prob))
+                    if comp_failed:
+                        break
+
+                if comp_failed:
+                    llm_eid_set.update(int(r["id"]) for r in comp_rows)
+                    continue
+
+                total_checked += len(pair_scores)
+                parent = {int(r["id"]): int(r["id"]) for r in comp_rows}
+
+                def _find(x: int) -> int:
+                    while parent[x] != x:
+                        parent[x] = parent[parent[x]]
+                        x = parent[x]
+                    return x
+
+                merge_max_p: dict[tuple[int, int], float] = {}
+                gray_pairs: list[tuple[int, int]] = []
+                for ida, idb, prob in pair_scores:
+                    if prob >= dec_merge_th:
+                        ra_root, rb_root = _find(ida), _find(idb)
+                        if ra_root != rb_root:
+                            parent[rb_root] = ra_root
+                        merge_max_p[(ida, idb)] = prob
+                    elif prob > dec_skip_th:
+                        gray_pairs.append((ida, idb))
+
+                groups: dict[int, list[int]] = defaultdict(list)
+                for r in comp_rows:
+                    eid = int(r["id"])
+                    groups[_find(eid)].append(eid)
+
+                merged_away_to: dict[int, int] = {}
+                for members in groups.values():
+                    if len(members) < 2:
+                        continue
+                    locked_members = [m for m in members if m in locked_ids]
+                    if len(locked_members) >= 2:
+                        # 多个 locked 实体冲突，不自动合并，交大模型/人工判断
+                        llm_eid_set.update(members)
+                        continue
+                    target_id = locked_members[0] if locked_members else min(members)
+                    for m in members:
+                        if m == target_id:
+                            continue
+                        if m in locked_ids:
+                            llm_eid_set.update((m, target_id))
+                            continue
+                        best_p = max(
+                            (
+                                p
+                                for (a, b), p in merge_max_p.items()
+                                if (a == m and b in members) or (b == m and a in members)
+                            ),
+                            default=dec_merge_th,
+                        )
+                        auto_merges.append(
+                            {
+                                "old_id": m,
+                                "target_id": target_id,
+                                "reason": f"decision:{settings.decision_model}(p={best_p:.2f})",
+                            }
+                        )
+                        merged_away_to[m] = target_id
+
+                comp_gray_eids: set[int] = set()
+                for ida, idb in gray_pairs:
+                    ea = merged_away_to.get(ida, ida)
+                    eb = merged_away_to.get(idb, idb)
+                    if ea != eb:
+                        comp_gray_eids.update((ea, eb))
+                if len(comp_gray_eids) >= 2:
+                    llm_eid_set.update(comp_gray_eids)
+
+            llm_rows = [r for r in batch_rows if int(r["id"]) in llm_eid_set]
+            return auto_merges, llm_rows, total_checked
+
         def _call_batch(
             item: tuple[int, list[dict[str, Any]], dict[str, set[int]]]
         ) -> tuple[int, set[int], dict[str, set[int]], dict[str, Any] | None, QuotaExhaustedError | None]:
             idx, batch_rows, sig_map = item
+            auto_merges, llm_rows, dec_pairs = _decision_triage_batch(batch_rows, sig_map)
+            if dec_pairs > 0 and not llm_rows:
+                print(
+                    f"[cleanup][decision batch={idx}/{total_batches}] 决策直结 {dec_pairs} 对"
+                    f"（自动合并 {len(auto_merges)}，跳过 LLM）"
+                )
+                return (
+                    idx,
+                    {int(r["id"]) for r in batch_rows},
+                    sig_map,
+                    {"merges": auto_merges, "uncertain": []},
+                    None,
+                )
+            if dec_pairs > 0:
+                print(
+                    f"[cleanup][decision batch={idx}/{total_batches}] 决策预审 {dec_pairs} 对"
+                    f"（自动合并 {len(auto_merges)}，余 {len(llm_rows)}/{len(batch_rows)} 实体送 LLM）"
+                )
             lines = []
-            for r in batch_rows:
+            for r in llm_rows:
                 sample = str(r.get("sample") or "")[:80].replace("\n", " ")
                 aliases = ", ".join(a for a in str(r.get("aliases") or "").split(_ALIAS_SEP) if a) or "-"
                 lines.append(
@@ -448,6 +620,9 @@ def run_entity_cleanup(
                     model=settings.cleanup_model,
                     temperature=0.1,
                 )
+                if auto_merges:
+                    merged_list = list(auto_merges) + list(res_obj.get("merges") or [])
+                    res_obj = {**res_obj, "merges": merged_list}
                 return idx, {int(r["id"]) for r in batch_rows}, sig_map, res_obj, None
             except QuotaExhaustedError as qexc:
                 print(f"[cleanup][FAIL batch={idx}/{total_batches}] {qexc}")

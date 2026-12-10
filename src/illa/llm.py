@@ -530,3 +530,65 @@ def embed_texts(
             for chunk_vecs in pool.map(_run_batch, batches[1:]):
                 vectors.extend(chunk_vecs)
     return vectors
+
+
+def decide_systemone(
+    settings: Settings,
+    state: str,
+    questions: dict[str, dict[str, Any]],
+    *,
+    model: str | None = None,
+    timeout: float | None = None,
+) -> dict[str, Any] | None:
+    """调用 System One 协议决策模型（如 jev-1.13-free / gemini-decision-1）。
+
+    任何网络错误、限流或格式异常均降级返回 None，由调用方无缝回退至常规 LLM，绝不中断主流水线。
+    """
+    eff_model = (model or getattr(settings, "decision_model", "") or "").strip()
+    base_url = (getattr(settings, "decision_base_url", "") or "").strip().rstrip("/")
+    if not eff_model or not base_url or not questions:
+        return None
+
+    url = base_url if base_url.endswith("/systemone") else f"{base_url}/systemone"
+    api_key = (getattr(settings, "decision_api_key", "") or "").strip() or "public"
+    eff_timeout = float(timeout if timeout is not None else getattr(settings, "decision_timeout", 20.0))
+
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+    }
+    payload = {
+        "model": eff_model,
+        "state": state,
+        "questions": questions,
+    }
+
+    client = _get_shared_client()
+    for attempt in range(2):
+        try:
+            resp = client.post(url, headers=headers, json=payload, timeout=eff_timeout)
+            if resp.status_code in (429, 500, 502, 503, 504) and attempt == 0:
+                time.sleep(_retry_delay(1.0, resp))
+                continue
+            if resp.status_code >= 400:
+                print(
+                    f"[decision][WARN] HTTP {resp.status_code} ({eff_model}): {resp.text[:160]}",
+                    file=sys.stderr,
+                )
+                return None
+            data = resp.json()
+            answers = data.get("answers")
+            if isinstance(answers, dict):
+                return answers
+            print(f"[decision][WARN] 响应缺少 answers 字段 ({eff_model})", file=sys.stderr)
+            return None
+        except (httpx.TimeoutException, httpx.TransportError) as exc:
+            if attempt == 0:
+                time.sleep(1.0)
+                continue
+            print(f"[decision][WARN] 请求失败 ({eff_model}): {exc}", file=sys.stderr)
+            return None
+        except Exception as exc:
+            print(f"[decision][WARN] 解析失败 ({eff_model}): {exc}", file=sys.stderr)
+            return None
+    return None
