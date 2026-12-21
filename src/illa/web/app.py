@@ -111,7 +111,7 @@ RELATION_TYPE_LABELS = {
 EVENT_STATUS_LABELS = {
     "open": "追踪中",
     "resolved": "已定论",
-    "archived": "暂停追踪",
+    "archived": "已归档",
 }
 SOURCE_KIND_LABELS = {
     "rss": "RSS 订阅",
@@ -872,22 +872,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return RedirectResponse("/feeds", status_code=303)
 
     @app.get("/events", response_class=HTMLResponse)
-    def events_page(request: Request, only_conflicts: int = 0, status: str = ""):
+    def events_page(request: Request, only_conflicts: int = 0, days: int = 7):
+        from datetime import timedelta
+        from illa.config import now_utc
         from illa.intel.events import list_events
-        is_archived = status.strip().lower() == "archived"
-        if is_archived:
-            events = list_events(cfg, status="archived", limit=80)
-            active_tab = "archived"
-        elif only_conflicts:
-            events = list_events(cfg, limit=80, only_conflicts=True)
-            active_tab = "conflicts"
-        else:
-            events = list_events(cfg, limit=80, only_conflicts=False)
-            active_tab = "all"
+        active_days = days if days in (0, 1, 7, 30) else 7
+        since_iso: str | None = None
+        if active_days == 1:
+            tz = ZoneInfo(cfg.timezone_name)
+            today_start_local = datetime.now(tz).replace(hour=0, minute=0, second=0, microsecond=0)
+            since_iso = today_start_local.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        elif active_days > 0:
+            since_iso = (now_utc() - timedelta(days=active_days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        events = list_events(cfg, limit=80, only_conflicts=bool(only_conflicts), since=since_iso)
         return templates.TemplateResponse(request, "events.html", {
             "events": events,
-            "only_conflicts": active_tab == "conflicts",
-            "active_tab": active_tab,
+            "only_conflicts": bool(only_conflicts),
+            "active_days": active_days,
             "view": "events",
             **_query_sidebar(cfg),
         })

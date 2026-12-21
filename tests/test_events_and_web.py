@@ -259,6 +259,8 @@ def test_web_thin_shell(tmp_path: Path, monkeypatch) -> None:
     assert nr == 1
 
     assert client.get("/events").status_code == 200
+    assert client.get("/events?days=1&only_conflicts=1").status_code == 200
+    assert client.get("/events?days=0").status_code == 200
     assert client.get("/edges?type=all").status_code == 200
     assert client.get("/feeds").status_code == 200
     assert client.get("/search?q=Go").status_code == 200

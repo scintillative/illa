@@ -14,9 +14,14 @@
 
 <div class="filter-bar">
   <div class="edge-filter">
-    <a class="{% if active_tab == 'all' %}is-active{% endif %}" href="/events">{{ t.filter_all_events }}</a>
-    <a class="{% if active_tab == 'conflicts' %}is-active{% endif %}" href="/events?only_conflicts=1">{{ t.filter_conflict_events }}</a>
-    <a class="{% if active_tab == 'archived' %}is-active{% endif %}" href="/events?status=archived">{{ t.filter_archived_events }}</a>
+    <a class="{% if not only_conflicts %}is-active{% endif %}" href="/events?days={{ active_days }}">{{ t.filter_all_events }}</a>
+    <a class="{% if only_conflicts %}is-active{% endif %}" href="/events?only_conflicts=1&days={{ active_days }}">{{ t.filter_conflict_events }}</a>
+  </div>
+  <div class="edge-filter edge-filter--sub">
+    <a class="{% if active_days == 1 %}is-active{% endif %}" href="/events?days=1{% if only_conflicts %}&only_conflicts=1{% endif %}">{{ t.filter_today }}</a>
+    <a class="{% if active_days == 7 %}is-active{% endif %}" href="/events?days=7{% if only_conflicts %}&only_conflicts=1{% endif %}">{{ t.filter_this_week }}</a>
+    <a class="{% if active_days == 30 %}is-active{% endif %}" href="/events?days=30{% if only_conflicts %}&only_conflicts=1{% endif %}">{{ t.filter_30d }}</a>
+    <a class="{% if active_days == 0 %}is-active{% endif %}" href="/events?days=0{% if only_conflicts %}&only_conflicts=1{% endif %}">{{ t.filter_all_time }}</a>
   </div>
 </div>
 
@@ -41,7 +46,7 @@
   {% else %}
   <div class="empty-state">
     <span class="empty-state__signal" aria-hidden="true"></span>
-    <h2>{% if active_tab == 'conflicts' %}{{ t.empty_events_conflict }}{% elif active_tab == 'archived' %}{{ t.empty_events_archived }}{% else %}{{ t.empty_events_all }}{% endif %}</h2>
+    <h2>{% if only_conflicts %}{{ t.empty_events_conflict }}{% else %}{{ t.empty_events_all }}{% endif %}</h2>
     <p>{{ t.empty_events_desc }}</p>
   </div>
   {% endfor %}
