@@ -1,0 +1,16 @@
+{
+  "name": "烽火",
+  "short_name": "烽火",
+  "start_url": "/events",
+  "display": "standalone",
+  "background_color": "#0b0a09",
+  "theme_color": "#0b0a09",
+  "icons": [
+    {
+      "src": "/static/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

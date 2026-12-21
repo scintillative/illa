@@ -52,6 +52,7 @@ CREATE TABLE IF NOT EXISTS sources (
     official_entity_seed TEXT,
     published_after      TEXT,
     intel_enabled        INTEGER NOT NULL DEFAULT 1,
+    show_in_feed         INTEGER NOT NULL DEFAULT 1,
     last_fetched_at      TEXT,
     created_at           TEXT NOT NULL,
     updated_at           TEXT NOT NULL
@@ -405,15 +406,16 @@ def init_content_db(settings: Settings) -> sqlite3.Connection:
     con = _connect(settings.content_db, readonly=False)
     try:
         con.executescript(CONTENT_SCHEMA_SQL)
-        # 存量库无痛迁移：补充 sources.intel_enabled 列（幂等防并发竞态）
+        # 存量库无痛迁移：补充 sources.intel_enabled / show_in_feed 列（幂等防并发竞态）
         cols = {str(r["name"]) for r in con.execute("PRAGMA table_info(sources)").fetchall()}
-        if "intel_enabled" not in cols:
-            try:
-                with con:
-                    con.execute("ALTER TABLE sources ADD COLUMN intel_enabled INTEGER NOT NULL DEFAULT 1")
-            except sqlite3.OperationalError as exc:
-                if "duplicate column name" not in str(exc).lower():
-                    raise
+        for col_name in ("intel_enabled", "show_in_feed"):
+            if col_name not in cols:
+                try:
+                    with con:
+                        con.execute(f"ALTER TABLE sources ADD COLUMN {col_name} INTEGER NOT NULL DEFAULT 1")
+                except sqlite3.OperationalError as exc:
+                    if "duplicate column name" not in str(exc).lower():
+                        raise
         with _SCHEMA_INIT_LOCK:
             _INITIALIZED_DBS.add(("content", str(settings.content_db.resolve())))
         return con

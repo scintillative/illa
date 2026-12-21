@@ -1,28 +1,30 @@
 {% extends "base.html" %}
-{% block title %}烽火 · {{ a.title }}{% endblock %}
+{% set t = request.state.t %}
+{% set lang = request.state.lang %}
+{% block title %}{{ t.brand }} · {{ a.title }}{% endblock %}
 {% block content %}
-<a href="{{ back_url }}" class="back-link" aria-label="返回列表" title="返回列表">
+<a href="{{ back_url }}" class="back-link" aria-label="{{ t.back_to_list }}" title="{{ t.back_to_list }}">
   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 18l-6-6 6-6"/></svg>
-  返回
+  {{ t.back_to_list }}
 </a>
 
 <article class="detail">
   <header class="detail__header">
     <div class="detail__meta">
-      <a class="entry__source" href="/source/{{ a.source_id | urlencode }}" title="只看 {{ a.source_name }}">{{ a.source_name }}</a>
-      <span class="badge">{{ label_publisher_mode(a.publisher_mode) }}</span>
+      <a class="entry__source" href="/source/{{ a.source_id | urlencode }}" title="{{ a.source_name }}">{{ a.source_name }}</a>
+      <span class="badge {% if a.publisher_mode == 'self_published' %}badge--1st{% endif %}">{{ label_publisher_mode(a.publisher_mode, lang) }}</span>
       <span class="entry__time">{{ humanize_time(a.published_at) }}</span>
-      {% if a.revisions_count|default(0) > 0 %}<span class="badge badge--conflict">原文改稿 {{ a.revisions_count }} 次</span>{% endif %}
+      {% if a.revisions_count|default(0) > 0 %}<span class="badge badge--conflict">{{ t.revisions_prefix }}{{ a.revisions_count }}{{ t.revisions_suffix }}</span>{% endif %}
     </div>
     <h1>{{ a.title }}</h1>
   </header>
 
-  <div class="detail__actions" aria-label="文章操作">
+  <div class="detail__actions" aria-label="{{ t.nav_articles }}">
     {% set safe_link = safe_http_url(a.link) %}
     {% if safe_link %}
     <a class="action-btn" href="{{ safe_link }}" target="_blank" rel="noopener">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17L17 7M7 7h10v10"/></svg>
-      查看原文
+      {{ t.view_original }}
     </a>
     {% endif %}
     {% if not is_public_mode() %}
@@ -30,32 +32,32 @@
       <input type="hidden" name="from" value="{{ back_url }}">
       <button class="action-btn {{ 'is-starred' if a.is_starred else '' }}" type="submit" aria-pressed="{{ 'true' if a.is_starred else 'false' }}">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01z"/></svg>
-        {{ '取消收藏' if a.is_starred else '收藏' }}
+        {{ t.unstar if a.is_starred else t.star }}
       </button>
     </form>
     <form action="/article/{{ a.id }}/reprocess" method="post">
       <input type="hidden" name="from" value="{{ back_url }}">
-      <button class="action-btn" type="submit" title="标记重抓并在下轮后台任务重跑译文与事实">
+      <button class="action-btn" type="submit">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6"/></svg>
-        {% if a.needs_refetch %}已排队重抓{% else %}重新抓取{% endif %}
+        {% if a.needs_refetch %}{{ t.refetch_queued }}{% else %}{{ t.refetch }}{% endif %}
       </button>
     </form>
     {% endif %}
     {% if a.translated_html %}
-    <div class="lang-toggle" aria-label="正文语言">
-      <button type="button" data-lang="original" aria-pressed="false" aria-controls="body-original">原文</button>
-      <button type="button" data-lang="translated" class="is-active" aria-pressed="true" aria-controls="body-translated">中文译文</button>
+    <div class="lang-toggle" aria-label="{{ t.lang_translated }}">
+      <button type="button" data-lang="original" aria-pressed="false" aria-controls="body-original">{{ t.lang_original }}</button>
+      <button type="button" data-lang="translated" class="is-active" aria-pressed="true" aria-controls="body-translated">{{ t.lang_translated }}</button>
     </div>
     {% endif %}
   </div>
 
   {% if a.summary_human or a.summary_ai %}
   <aside class="briefing">
-    <span class="briefing__eyebrow">一句话速览</span>
+    <span class="briefing__eyebrow">{{ t.summary_heading }}</span>
     {% if a.summary_human %}<p>{{ a.summary_human }}</p>{% endif %}
     {% if a.summary_ai %}
     <details class="briefing__ai" {% if not a.summary_human %}open{% endif %}>
-      <summary>展开详细要点</summary>
+      <summary>{{ t.expand_details }}</summary>
       <div class="briefing__ai-body">{{ a.summary_ai }}</div>
     </details>
     {% endif %}
@@ -63,28 +65,29 @@
   {% endif %}
 
   {% if claims %}
-  <section class="facts-panel" aria-label="各方陈述">
+  <section class="facts-panel" aria-label="{{ t.article_claims_heading }}">
     <div class="facts-panel__head">
-      <h2>文章拆出的事实陈述（{{ claims|length }} 条）</h2>
+      <h2>{{ t.article_claims_heading }}</h2>
+      <span class="facts-panel__count">{{ claims|length }}{{ t.unit_claims }}</span>
     </div>
     {% macro render_claim(c) %}
       {% set indent_depth = c.depth if c.depth <= 6 else 6 %}
-      <div class="claim-row {% if c.is_firsthand %}claim-row--firsthand{% endif %}" style="margin-left: {{ (indent_depth * 18) }}px;">
+      <div class="claim-row {% if c.is_firsthand %}claim-row--firsthand{% endif %}" style="--depth: {{ indent_depth }};">
         <div class="claim-meta">
-          {% if c.is_firsthand %}<span class="badge badge--1st">官方一手</span>
-          {% else %}<span class="badge">媒体转述</span>{% endif %}
+          {% if c.is_firsthand %}<span class="badge badge--1st">{{ t.firsthand }}</span>
+          {% else %}<span class="badge">{{ t.relayed }}</span>{% endif %}
           {% if c.event_time %}<span>{{ c.event_time }}</span>{% endif %}
-          {% if c.dispute_cnt|default(0) > 0 %}<span class="badge badge--conflict">有冲突 {{ c.dispute_cnt }}</span>{% endif %}
-          {% if c.corroborate_cnt|default(0) > 0 %}<span class="badge badge--ok">多源一致 {{ c.corroborate_cnt }}</span>{% endif %}
+          {% if c.dispute_cnt|default(0) > 0 %}<span class="badge badge--conflict">{{ t.conflict_count_prefix }}{{ c.dispute_cnt }}</span>{% endif %}
+          {% if c.corroborate_cnt|default(0) > 0 %}<span class="badge badge--ok">{{ t.corroborate_count_prefix }}{{ c.corroborate_cnt }}</span>{% endif %}
         </div>
-        <div>{% if c.speaker and not c.content.startswith(c.speaker) %}<strong>{{ c.speaker }}：</strong>{% endif %}{{ c.content }}</div>
+        <div class="claim-text">{% if c.speaker and not c.content.startswith(c.speaker) %}<strong>{{ c.speaker }}：</strong>{% endif %}{{ c.content }}</div>
         {% for note in c.edge_notes %}
         <div class="claim-edge-note">
           <strong>{{ note.rel_label }}</strong>{% if note.focus %}（{{ note.focus }}）{% endif %} ·
           {% if note.is_intra %}
-            篇内对比「{{ note.other_speaker or '另一处陈述' }}」：{{ note.rationale }}
+            {{ note.other_speaker or '' }}：{{ note.rationale }}
           {% else %}
-            对比 <a href="/article/{{ note.other_article_id }}?from=/article/{{ a.id }}">{{ note.other_source }}</a>：{{ note.rationale }}
+            <a href="/article/{{ note.other_article_id }}?from=/article/{{ a.id }}">{{ note.other_source }}</a>：{{ note.rationale }}
           {% endif %}
         </div>
         {% endfor %}
@@ -96,8 +99,8 @@
       {% for c in vis_list %}{{ render_claim(c) }}{% endfor %}
     </div>
     {% if hid_list %}
-    <details class="briefing__ai" style="margin-top:10px;">
-      <summary>展开其余 {{ hid_list|length }} 条事实陈述</summary>
+    <details class="briefing__ai" style="margin-top:12px;">
+      <summary>{{ t.expand_more_claims_prefix }}{{ hid_list|length }}{{ t.expand_more_claims_suffix }}</summary>
       <div class="facts-tree" style="margin-top:10px;">
         {% for c in hid_list %}{{ render_claim(c) }}{% endfor %}
       </div>
@@ -108,8 +111,8 @@
 
   {% if a.content_state == 'pruned' %}
   <div class="empty-state" style="min-height:140px;padding:36px 20px;">
-    <h2>旧网页正文已自动清理释放空间</h2>
-    <p>这篇文章拆出的核心事实与核验关系仍永久保留在上方。</p>
+    <h2>{{ t.pruned_title }}</h2>
+    <p>{{ t.pruned_desc }}</p>
   </div>
   {% elif a.translated_html %}
   <div class="detail__body" id="body-original" data-body="original" hidden>{{ a.content_html | proxy_images | safe }}</div>

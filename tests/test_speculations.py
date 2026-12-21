@@ -288,7 +288,7 @@ def test_web_speculations_and_curation_routes(tmp_path: Path, monkeypatch) -> No
             # 预测账本页渲染
             r_spec = await client.get("/speculations")
             assert r_spec.status_code == 200
-            assert "野村证券" in r_spec.text and "实名兜底" in r_spec.text
+            assert "野村证券" in r_spec.text and "实名预测" in r_spec.text
             assert "script-src 'self'" in r_spec.headers.get("content-security-policy", "")
 
             # Web 轻纠偏：标为应验

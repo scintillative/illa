@@ -215,10 +215,26 @@ def test_web_thin_shell(tmp_path: Path, monkeypatch) -> None:
     r_zh_fail = client.post("/login", data={"pw": "中文密码"}, follow_redirects=False)
     assert r_zh_fail.status_code == 401 and "密码不对" in r_zh_fail.text
 
-    # 登录成功
+    # 登录成功（默认进入热点事件）
     r_login = client.post("/login", data={"pw": "secret123", "next": "/login"}, follow_redirects=False)
-    assert r_login.status_code == 303 and r_login.headers["location"] == "/unread"
+    assert r_login.status_code == 303 and r_login.headers["location"] == "/events"
     client.cookies.update(r_login.cookies)
+
+    # 首页自动跳转到热点事件
+    r_root = client.get("/", follow_redirects=False)
+    assert r_root.status_code == 307 and r_root.headers["location"] == "/events"
+
+    # 设置页与中英文切换
+    r_settings = client.get("/settings")
+    assert r_settings.status_code == 200 and "界面语言" in r_settings.text
+    r_en = client.get("/settings/lang?lang=en&next=/settings", follow_redirects=False)
+    assert r_en.status_code == 303
+    client.cookies.update(r_en.cookies)
+    r_settings_en = client.get("/settings")
+    assert r_settings_en.status_code == 200 and "Signal Fire" in r_settings_en.text and "烽火" not in r_settings_en.text
+    # 切回中文继续后续断言
+    r_zh = client.get("/settings/lang?lang=zh&next=/settings", follow_redirects=False)
+    client.cookies.update(r_zh.cookies)
 
     r_home = client.get("/unread")
     assert r_home.status_code == 200 and "Go 1.25 Release" in r_home.text
@@ -246,6 +262,15 @@ def test_web_thin_shell(tmp_path: Path, monkeypatch) -> None:
     assert client.get("/edges?type=all").status_code == 200
     assert client.get("/feeds").status_code == 200
     assert client.get("/search?q=Go").status_code == 200
+
+    # 关闭源的文章流显示：不在 /all 出现，但 /source/go_blog 和 /article/42 依然可读，再开启后恢复
+    r_hide = client.post("/feeds/go_blog/toggle-visibility", follow_redirects=False)
+    assert r_hide.status_code == 303 and r_hide.headers["location"] == "/feeds"
+    assert "Go 1.25 Release" not in client.get("/all").text
+    assert "Go 1.25 Release" in client.get("/source/go_blog").text
+    assert "Go 1.25 正式发布" in client.get("/article/42").text
+    client.post("/feeds/go_blog/toggle-visibility", follow_redirects=False)
+    assert "Go 1.25 Release" in client.get("/all").text
     # 验证 /api/articles?unread=1 与 unread=0 过滤逻辑准确不反相
     assert client.get("/api/articles").json()["count"] == 1
     assert client.get("/api/articles?unread=1").json()["count"] == 0  # art 42 已被标记已读

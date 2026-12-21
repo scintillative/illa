@@ -25,6 +25,7 @@ from illa.config import Settings, load_settings
 from illa.db import open_combined_ro, open_content, open_facts
 from illa.http_safe import safe_http_get, safe_http_url
 from illa.web import auth
+from illa.web.i18n import LANG_COOKIE, LABELS_EN, get_strings, resolve_lang
 from illa.web.queries import (
     attach_claims_count as _attach_claims_count,
     build_claim_provenance_map as _build_claim_provenance_map,
@@ -101,16 +102,16 @@ PUBLISHER_MODE_LABELS = {
     "media_or_aggregator": "媒体 / 聚合",
 }
 RELATION_TYPE_LABELS = {
-    "contradicts": "说法冲突",
-    "corroborates": "多源一致报道",
+    "contradicts": "存在冲突",
+    "corroborates": "一致报道",
     "chain_closure": "溯源到官方",
-    "supersedes": "新进展更新",
+    "supersedes": "动态更新",
     "same_origin": "同源转述",
 }
 EVENT_STATUS_LABELS = {
     "open": "追踪中",
     "resolved": "已定论",
-    "archived": "已归档",
+    "archived": "暂停追踪",
 }
 SOURCE_KIND_LABELS = {
     "rss": "RSS 订阅",
@@ -124,13 +125,13 @@ SOURCE_STATUS_LABELS = {
     "archived": "已停订",
 }
 SPEC_ACCOUNTABILITY_LABELS = {
-    "named": "实名兜底",
-    "anonymous_backed": "媒体代匿名担保",
+    "named": "实名预测",
+    "anonymous_backed": "由媒体担保",
 }
 SPEC_KIND_LABELS = {
-    "forecast": "趋势预测",
-    "commitment": "承诺与计划",
-    "rumor": "爆料与传闻",
+    "forecast": "预测",
+    "commitment": "承诺",
+    "rumor": "爆料",
 }
 SPEC_STATUS_LABELS = {
     "open": "追踪中",
@@ -140,36 +141,60 @@ SPEC_STATUS_LABELS = {
 }
 
 
-def label_publisher_mode(val: str | None) -> str:
-    return PUBLISHER_MODE_LABELS.get(str(val or ""), str(val or ""))
+def label_publisher_mode(val: str | None, lang: str = "zh") -> str:
+    key = str(val or "")
+    if lang == "en":
+        return LABELS_EN["publisher_mode"].get(key, key)
+    return PUBLISHER_MODE_LABELS.get(key, key)
 
 
-def label_relation(val: str | None) -> str:
-    return RELATION_TYPE_LABELS.get(str(val or ""), str(val or ""))
+def label_relation(val: str | None, lang: str = "zh") -> str:
+    key = str(val or "")
+    if lang == "en":
+        return LABELS_EN["relation"].get(key, key)
+    return RELATION_TYPE_LABELS.get(key, key)
 
 
-def label_event_status(val: str | None) -> str:
-    return EVENT_STATUS_LABELS.get(str(val or ""), str(val or ""))
+def label_event_status(val: str | None, lang: str = "zh") -> str:
+    key = str(val or "")
+    if lang == "en":
+        return LABELS_EN["event_status"].get(key, key)
+    return EVENT_STATUS_LABELS.get(key, key)
 
 
-def label_source_kind(val: str | None) -> str:
-    return SOURCE_KIND_LABELS.get(str(val or ""), str(val or ""))
+def label_source_kind(val: str | None, lang: str = "zh") -> str:
+    key = str(val or "")
+    if lang == "en":
+        return LABELS_EN["source_kind"].get(key, key)
+    return SOURCE_KIND_LABELS.get(key, key)
 
 
-def label_source_status(val: str | None) -> str:
-    return SOURCE_STATUS_LABELS.get(str(val or ""), str(val or ""))
+def label_source_status(val: str | None, lang: str = "zh") -> str:
+    key = str(val or "")
+    if lang == "en":
+        return LABELS_EN["source_status"].get(key, key)
+    return SOURCE_STATUS_LABELS.get(key, key)
 
 
-def label_spec_accountability(val: str | None) -> str:
-    return SPEC_ACCOUNTABILITY_LABELS.get(str(val or ""), str(val or ""))
+def label_spec_accountability(val: str | None, lang: str = "zh") -> str:
+    key = str(val or "")
+    if lang == "en":
+        return LABELS_EN["spec_accountability"].get(key, key)
+    return SPEC_ACCOUNTABILITY_LABELS.get(key, key)
 
 
-def label_spec_kind(val: str | None) -> str:
-    return SPEC_KIND_LABELS.get(str(val or ""), str(val or ""))
+def label_spec_kind(val: str | None, lang: str = "zh") -> str:
+    key = str(val or "")
+    if lang == "en":
+        return LABELS_EN["spec_kind"].get(key, key)
+    return SPEC_KIND_LABELS.get(key, key)
 
 
-def label_spec_status(val: str | None) -> str:
-    return SPEC_STATUS_LABELS.get(str(val or ""), str(val or ""))
+def label_spec_status(val: str | None, lang: str = "zh") -> str:
+    key = str(val or "")
+    if lang == "en":
+        return LABELS_EN["spec_status"].get(key, key)
+    return SPEC_STATUS_LABELS.get(key, key)
 
 
 def favicon_letter(title: str) -> str:
@@ -321,23 +346,23 @@ def _is_safe_local_path(value: str | None) -> bool:
 
 def _safe_next(value: str | None) -> str:
     if not _is_safe_local_path(value):
-        return "/unread"
+        return "/events"
     assert value is not None
     if value.split("?", 1)[0] in ("/login", "/logout"):
-        return "/unread"
+        return "/events"
     return value
 
 
 def _safe_back_url(value: str | None) -> str:
     if not _is_safe_local_path(value):
-        return "/unread"
+        return "/events"
     assert value is not None
     base_path = value.split("?", 1)[0]
-    if base_path in ("/unread", "/all", "/starred", "/feeds", "/events", "/edges", "/speculations", "/search"):
+    if base_path in ("/unread", "/all", "/starred", "/feeds", "/events", "/edges", "/speculations", "/search", "/settings"):
         return value
     if base_path.startswith(("/source/", "/events/", "/article/")):
         return value
-    return "/unread"
+    return "/events"
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -362,6 +387,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.middleware("http")
     async def require_login(request: Request, call_next):
+        lang = resolve_lang(request.cookies.get(LANG_COOKIE))
+        request.state.lang = lang
+        request.state.t = get_strings(lang)
         path = request.url.path
         if path in PUBLIC_PATHS or path.startswith("/static/"):
             if path == "/login" and request.method == "POST" and auth.is_public_mode():
@@ -410,14 +438,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return resp
 
     @app.get("/login", response_class=HTMLResponse)
-    def login_page(request: Request, next: str = "/unread"):
+    def login_page(request: Request, next: str = "/events"):
         target = _safe_next(next)
         if auth.check_cookie(cfg.data_dir, request.cookies.get(auth.COOKIE)):
             return RedirectResponse(target, status_code=302)
         return templates.TemplateResponse(request, "login.html", {"next": target, "error": ""})
 
     @app.post("/login")
-    def login_submit(request: Request, pw: str = Form(""), next: str = Form("/unread")):
+    def login_submit(request: Request, pw: str = Form(""), next: str = Form("/events")):
         target = _safe_next(next)
         ip = _client_ip(request)
         if auth.locked(ip):
@@ -500,7 +528,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/")
     def home():
-        return RedirectResponse("/unread")
+        return RedirectResponse("/events")
 
     def _list_view(
         where_sql: str,
@@ -536,7 +564,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if own_con:
                 con.close()
 
-    def _render_article_list(request: Request, where_sql: str, view: str, heading: str, page: int = 1) -> HTMLResponse:
+    def _render_article_list(
+        request: Request,
+        where_sql: str,
+        view: str,
+        heading: str,
+        page: int = 1,
+        *,
+        only_visible_sources: bool = False,
+    ) -> HTMLResponse:
         page = max(1, page)
         per_page = 120
         if not cfg.content_db.is_file():
@@ -545,7 +581,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             })
         con = open_combined_ro(cfg)
         try:
-            articles = _list_view(where_sql, (), limit=per_page, offset=(page - 1) * per_page, con=con)
+            eff_where = where_sql
+            if only_visible_sources:
+                src_cols = {str(r["name"]) for r in con.execute("PRAGMA table_info(sources)").fetchall()}
+                if "show_in_feed" in src_cols:
+                    eff_where = f"({where_sql}) AND s.show_in_feed = 1"
+            articles = _list_view(eff_where, (), limit=per_page, offset=(page - 1) * per_page, con=con)
             sidebar = _query_sidebar(cfg, con=con)
         finally:
             con.close()
@@ -555,15 +596,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/unread", response_class=HTMLResponse)
     def unread(request: Request, page: int = 1):
-        return _render_article_list(request, "a.is_read = 0", "unread", "未读", page)
+        return _render_article_list(
+            request, "a.is_read = 0", "unread", request.state.t["heading_unread"], page, only_visible_sources=True
+        )
 
     @app.get("/all", response_class=HTMLResponse)
     def all_articles(request: Request, page: int = 1):
-        return _render_article_list(request, "1 = 1", "all", "全部", page)
+        return _render_article_list(
+            request, "1 = 1", "all", request.state.t["heading_all"], page, only_visible_sources=True
+        )
 
     @app.get("/starred", response_class=HTMLResponse)
     def starred(request: Request, page: int = 1):
-        return _render_article_list(request, "a.is_starred = 1", "starred", "收藏", page)
+        return _render_article_list(request, "a.is_starred = 1", "starred", request.state.t["heading_starred"], page)
 
     @app.get("/source/{source_id}", response_class=HTMLResponse)
     def by_source(request: Request, source_id: str):
@@ -592,7 +637,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             articles = search_articles(cfg, q.strip(), limit=60)
         return templates.TemplateResponse(request, "index.html", {
             "articles": articles, "view": "search",
-            "heading": f"搜索 · {q}" if q.strip() else "搜索", **_query_sidebar(cfg),
+            "heading": f"{request.state.t['heading_search']} · {q}" if q.strip() else request.state.t["heading_search"], **_query_sidebar(cfg),
         })
 
     @app.get("/article/{article_id}", response_class=HTMLResponse)
@@ -784,6 +829,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return PlainTextResponse("not found", status_code=404)
         return RedirectResponse(f"/article/{article_id}?from={quote(_safe_back_url(from_url), safe='')}", status_code=303)
 
+    @app.get("/settings", response_class=HTMLResponse)
+    def settings_page(request: Request):
+        ctx = _query_sidebar(cfg)
+        return templates.TemplateResponse(request, "settings.html", {
+            "view": "settings", **ctx,
+        })
+
+    @app.get("/settings/lang")
+    def settings_set_lang(request: Request, lang: str = "zh", next: str = "/settings"):
+        resolved = resolve_lang(lang)
+        target = _safe_back_url(next) if next else "/settings"
+        resp = RedirectResponse(target, status_code=303)
+        xfp_first = ((request.headers.get("x-forwarded-proto") or "").split(",", 1)[0]).strip().lower()
+        is_https = request.url.scheme == "https" or (_is_trusted_proxy(request) and xfp_first == "https")
+        resp.set_cookie(
+            LANG_COOKIE, resolved, max_age=365 * 24 * 3600,
+            httponly=False, samesite="lax", secure=is_https,
+        )
+        return resp
+
     @app.get("/feeds", response_class=HTMLResponse)
     def feeds_page(request: Request):
         ctx = _query_sidebar(cfg)
@@ -791,12 +856,40 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "feeds": ctx["sources"], "view": "feeds", **ctx,
         })
 
+    @app.post("/feeds/{source_id}/toggle-visibility")
+    def toggle_feed_visibility(source_id: str):
+        if cfg.content_db.is_file():
+            con = open_content(cfg)
+            try:
+                with con:
+                    con.execute(
+                        "UPDATE sources SET show_in_feed = CASE WHEN show_in_feed = 0 THEN 1 ELSE 0 END WHERE id = ?",
+                        (source_id,),
+                    )
+            finally:
+                con.close()
+            _invalidate_sidebar_cache(cfg)
+        return RedirectResponse("/feeds", status_code=303)
+
     @app.get("/events", response_class=HTMLResponse)
-    def events_page(request: Request, only_conflicts: int = 0):
+    def events_page(request: Request, only_conflicts: int = 0, status: str = ""):
         from illa.intel.events import list_events
-        events = list_events(cfg, limit=80, only_conflicts=bool(only_conflicts))
+        is_archived = status.strip().lower() == "archived"
+        if is_archived:
+            events = list_events(cfg, status="archived", limit=80)
+            active_tab = "archived"
+        elif only_conflicts:
+            events = list_events(cfg, limit=80, only_conflicts=True)
+            active_tab = "conflicts"
+        else:
+            events = list_events(cfg, limit=80, only_conflicts=False)
+            active_tab = "all"
         return templates.TemplateResponse(request, "events.html", {
-            "events": events, "only_conflicts": bool(only_conflicts), "view": "events", **_query_sidebar(cfg),
+            "events": events,
+            "only_conflicts": active_tab == "conflicts",
+            "active_tab": active_tab,
+            "view": "events",
+            **_query_sidebar(cfg),
         })
 
     @app.get("/events/{event_id}", response_class=HTMLResponse)

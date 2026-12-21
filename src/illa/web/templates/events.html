@@ -1,35 +1,48 @@
 {% extends "base.html" %}
-{% block title %}灼见 · 热点事件{% endblock %}
+{% set t = request.state.t %}
+{% set lang = request.state.lang %}
+{% block title %}{{ t.brand }} · {{ t.nav_events }}{% endblock %}
 {% block content %}
 <header class="page-head">
-  <div><h1>热点事件</h1></div>
-  <p>多家来源同时讨论的焦点话题，共 <strong>{{ events|length }}</strong> 个</p>
+  <div class="page-head__title">
+    <h1>{{ t.nav_events }}</h1>
+  </div>
+  <div class="page-head__tools">
+    <span class="page-head__stat">{{ t.events_count_prefix }}<strong>{{ events|length }}</strong>{{ t.events_count_suffix }}</span>
+  </div>
 </header>
 
-<div class="edge-filter">
-  <a class="{% if not only_conflicts %}is-active{% endif %}" href="/events">全部热点</a>
-  <a class="{% if only_conflicts %}is-active{% endif %}" href="/events?only_conflicts=1">只看有说法冲突</a>
+<div class="filter-bar">
+  <div class="edge-filter">
+    <a class="{% if active_tab == 'all' %}is-active{% endif %}" href="/events">{{ t.filter_all_events }}</a>
+    <a class="{% if active_tab == 'conflicts' %}is-active{% endif %}" href="/events?only_conflicts=1">{{ t.filter_conflict_events }}</a>
+    <a class="{% if active_tab == 'archived' %}is-active{% endif %}" href="/events?status=archived">{{ t.filter_archived_events }}</a>
+  </div>
 </div>
 
-<div class="stream">
+<div class="stream dossier-list">
   {% for ev in events %}
-  <article class="event-card">
-    <div class="entry__meta">
-      <span class="badge badge--1st">{{ ev.unique_sources }} 家来源报道</span>
-      {% if ev.contradiction_count > 0 %}<span class="badge badge--conflict">{{ ev.contradiction_count }} 处说法冲突</span>{% endif %}
-      <span class="entry__time">更新于 {{ ev.last_effective_at[:10] }}</span>
-      <span class="entry__state">{{ label_event_status(ev.status) }}</span>
+  <article class="dossier event-row {% if ev.contradiction_count > 0 %}dossier--hot{% endif %}">
+    <div class="dossier__index" aria-hidden="true">{{ '%02d' | format(loop.index) }}</div>
+    <div class="dossier__body">
+      <div class="dossier__meta">
+        <span class="badge badge--1st">{{ ev.unique_sources }}{{ t.sources_reported_suffix }}</span>
+        {% if ev.contradiction_count > 0 %}<span class="badge badge--conflict">{{ ev.contradiction_count }}{{ t.conflicts_suffix }}</span>{% endif %}
+        <span class="badge">{{ label_event_status(ev.status, lang) }}</span>
+        <span class="entry__time">{{ ev.last_effective_at[:10] }}</span>
+      </div>
+      <h2 class="dossier__title"><a href="/events/{{ ev.id }}">{{ ev.title }}</a></h2>
+      {% if ev.summary %}<p class="dossier__sum">{{ ev.summary }}</p>{% endif %}
+      {% if ev.verdict %}
+      <div class="dossier__verdict"><strong>{{ t.verdict_label }}</strong><span>{{ ev.verdict }}</span></div>
+      {% endif %}
     </div>
-    <h2 class="event-card__title"><a href="/events/{{ ev.id }}">{{ ev.title }}</a></h2>
-    <p class="event-card__sum">{{ ev.summary }}</p>
-    {% if ev.verdict %}
-    <div class="event-card__verdict"><strong>人工结论：</strong>{{ ev.verdict }}</div>
-    {% endif %}
   </article>
   {% else %}
   <div class="empty-state">
-    <h2>{% if only_conflicts %}暂时没有存在说法冲突的热点事件{% else %}暂时还没有跨来源热点事件{% endif %}</h2>
-    <p>当多家订阅来源报道了同一件事，系统会自动把它们汇总到这里。</p>
+    <span class="empty-state__signal" aria-hidden="true"></span>
+    <h2>{% if active_tab == 'conflicts' %}{{ t.empty_events_conflict }}{% elif active_tab == 'archived' %}{{ t.empty_events_archived }}{% else %}{{ t.empty_events_all }}{% endif %}</h2>
+    <p>{{ t.empty_events_desc }}</p>
   </div>
   {% endfor %}
 </div>

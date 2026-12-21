@@ -136,24 +136,28 @@ def query_sidebar(settings: Settings, *, con: sqlite3.Connection | None = None) 
     if con is None:
         con = open_combined_ro(settings)
     try:
+        src_cols = {str(r["name"]) for r in con.execute("PRAGMA table_info(sources)").fetchall()}
+        has_show_col = "show_in_feed" in src_cols
+        show_expr = "s.show_in_feed" if has_show_col else "1"
         c_row = con.execute(
-            """
+            f"""
             SELECT
-                COUNT(*) AS total,
-                SUM(CASE WHEN is_read = 0 THEN 1 ELSE 0 END) AS unread,
-                SUM(CASE WHEN is_starred = 1 THEN 1 ELSE 0 END) AS starred,
-                SUM(CASE WHEN translate_status = 'pending' AND content_state = 'full' THEN 1 ELSE 0 END) AS ai_pending,
-                SUM(CASE WHEN translate_status = 'failed' AND content_state = 'full' THEN 1 ELSE 0 END) AS ai_failed
-            FROM articles
+                SUM(CASE WHEN {show_expr} = 1 THEN 1 ELSE 0 END) AS total,
+                SUM(CASE WHEN a.is_read = 0 AND {show_expr} = 1 THEN 1 ELSE 0 END) AS unread,
+                SUM(CASE WHEN a.is_starred = 1 THEN 1 ELSE 0 END) AS starred,
+                SUM(CASE WHEN a.translate_status = 'pending' AND a.content_state = 'full' THEN 1 ELSE 0 END) AS ai_pending,
+                SUM(CASE WHEN a.translate_status = 'failed' AND a.content_state = 'full' THEN 1 ELSE 0 END) AS ai_failed
+            FROM articles a
+            JOIN sources s ON s.id = a.source_id
             """
         ).fetchone()
-        src_cols = {str(r["name"]) for r in con.execute("PRAGMA table_info(sources)").fetchall()}
         intel_col = "s.intel_enabled" if "intel_enabled" in src_cols else "1 AS intel_enabled"
+        show_col = "s.show_in_feed" if has_show_col else "1 AS show_in_feed"
         srcs = [
             dict(r)
             for r in con.execute(
                 f"""
-                SELECT s.id, s.name, s.kind, s.url, s.status, s.publisher_mode, {intel_col}, s.last_fetched_at,
+                SELECT s.id, s.name, s.kind, s.url, s.status, s.publisher_mode, {intel_col}, {show_col}, s.last_fetched_at,
                        COUNT(a.id) AS article_count
                 FROM sources s
                 LEFT JOIN articles a ON a.source_id = s.id

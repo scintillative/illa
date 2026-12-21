@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% set t = request.state.t %}
+{% set lang = request.state.lang %}
+{% block title %}{{ t.brand }} · {{ t.settings_title }}{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div class="page-head__title">
+    <h1>{{ t.settings_title }}</h1>
+  </div>
+</header>
+
+<div class="settings-list">
+  <section class="settings-row">
+    <div class="settings-row__info">
+      <h2>{{ t.settings_lang_title }}</h2>
+      <p>{{ t.settings_lang_desc }}</p>
+    </div>
+    <div class="settings-row__control">
+      <div class="seg-toggle" role="group" aria-label="{{ t.settings_lang_title }}">
+        <a class="seg-toggle__link {% if lang == 'zh' %}is-active{% endif %}" href="/settings/lang?lang=zh&next=/settings">中文</a>
+        <a class="seg-toggle__link {% if lang == 'en' %}is-active{% endif %}" href="/settings/lang?lang=en&next=/settings">English</a>
+      </div>
+    </div>
+  </section>
+
+  <section class="settings-row">
+    <div class="settings-row__info">
+      <h2>{{ t.settings_theme_title }}</h2>
+      <p>{{ t.settings_theme_desc }}</p>
+    </div>
+    <div class="settings-row__control">
+      <div class="seg-toggle" role="group" aria-label="{{ t.settings_theme_title }}" data-theme-segmented>
+        <button type="button" data-theme-set="system">{{ t.theme_system }}</button>
+        <button type="button" data-theme-set="light">{{ t.theme_light }}</button>
+        <button type="button" data-theme-set="dark">{{ t.theme_dark }}</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="settings-row">
+    <div class="settings-row__info">
+      <h2>{{ t.settings_feeds_title }}</h2>
+      <p>{{ t.settings_feeds_desc }}</p>
+    </div>
+    <div class="settings-row__control">
+      <a class="action-btn" href="/feeds">
+        {{ t.settings_feeds_enter }}
+        <span class="count">{{ feed_count }}</span>
+      </a>
+    </div>
+  </section>
+
+  {% if not is_public_mode() %}
+  <section class="settings-row">
+    <div class="settings-row__info">
+      <h2>{{ t.settings_account_title }}</h2>
+      <p>{{ t.settings_account_desc }}</p>
+    </div>
+    <div class="settings-row__control">
+      <form method="post" action="/logout" style="margin:0;">
+        <button type="submit" class="action-btn action-btn--danger">{{ t.logout }}</button>
+      </form>
+    </div>
+  </section>
+  {% endif %}
+</div>
+{% endblock %}
