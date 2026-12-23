@@ -7,6 +7,7 @@ import hashlib
 import json
 import re
 import sqlite3
+import time
 from typing import Any
 
 from illa.config import Settings, format_local_for_prompt, now_utc_iso
@@ -836,7 +837,20 @@ def _embed_missing_speculations(
     for i in range(0, len(todo), batch_size):
         batch = todo[i : i + batch_size]
         texts = [_build_spec_embed_text(c) for c in batch]
-        vecs = embed_texts(settings, texts)
+        vecs = None
+        for attempt in range(3):
+            try:
+                vecs = embed_texts(settings, texts)
+                break
+            except Exception as exc:
+                msg = str(exc)
+                if "429" in msg or "RPM" in msg.upper() or "rate" in msg.lower():
+                    if attempt < 2:
+                        time.sleep(6.0 * (attempt + 1))
+                        continue
+                    print(f"[plugins:verify][WARN] Embedding 触发限流，已保留前 {inserted} 条并继续回检: {msg[:120]}")
+                    return inserted
+                raise
         if not vecs or len(vecs) != len(batch):
             raise RuntimeError(f"预测 Embedding 返回向量数不匹配: {len(vecs) if vecs else 0} != {len(batch)}")
         dim = int(vecs[0].shape[0])
@@ -874,6 +888,8 @@ def _embed_missing_speculations(
                     rows_to_insert,
                 )
         inserted += len(rows_to_insert)
+        if i + batch_size < len(todo):
+            time.sleep(0.5)
     return inserted
 
 
