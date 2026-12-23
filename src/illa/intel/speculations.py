@@ -527,10 +527,13 @@ def _query_speculations_rows(
                    COALESCE(i.title, '') AS article_title,
                    COALESCE(ev.title, '') AS evidence_title,
                    COALESCE(ev.source_name, ev.source_id, '') AS evidence_source_name,
-                   COALESCE(ev.effective_at, '') AS evidence_effective_at
+                   COALESCE(ev.effective_at, '') AS evidence_effective_at,
+                   COALESCE(evc.content, '') AS evidence_claim_content,
+                   COALESCE(evc.speaker, '') AS evidence_claim_speaker
             FROM claim_speculations s
             LEFT JOIN ingest_log i ON i.article_id = s.article_id
             LEFT JOIN ingest_log ev ON ev.article_id = s.evidence_article_id
+            LEFT JOIN claims evc ON evc.id = s.evidence_claim_id
             WHERE 1=1
         """
     else:
@@ -544,7 +547,9 @@ def _query_speculations_rows(
                    COALESCE(i.title, '') AS article_title,
                    '' AS evidence_title,
                    '' AS evidence_source_name,
-                   '' AS evidence_effective_at
+                   '' AS evidence_effective_at,
+                   '' AS evidence_claim_content,
+                   '' AS evidence_claim_speaker
             FROM claim_speculations s
             LEFT JOIN ingest_log i ON i.article_id = s.article_id
             WHERE 1=1
@@ -651,6 +656,8 @@ def group_speculation_cards(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "evidence_title": str(row.get("evidence_title") or ""),
                 "evidence_source_name": str(row.get("evidence_source_name") or ""),
                 "evidence_effective_at": str(row.get("evidence_effective_at") or ""),
+                "evidence_claim_content": str(row.get("evidence_claim_content") or ""),
+                "evidence_claim_speaker": str(row.get("evidence_claim_speaker") or ""),
                 "locked": int(row.get("locked") or 0),
                 "effective_at": str(row.get("effective_at") or ""),
                 "sources": [src_entry],
@@ -682,6 +689,8 @@ def group_speculation_cards(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 matched["evidence_title"] = str(row.get("evidence_title") or "")
                 matched["evidence_source_name"] = str(row.get("evidence_source_name") or "")
                 matched["evidence_effective_at"] = str(row.get("evidence_effective_at") or "")
+                matched["evidence_claim_content"] = str(row.get("evidence_claim_content") or "")
+                matched["evidence_claim_speaker"] = str(row.get("evidence_claim_speaker") or "")
             if int(row.get("locked") or 0):
                 matched["locked"] = 1
 

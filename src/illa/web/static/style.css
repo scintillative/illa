@@ -928,22 +928,32 @@ button, input, select { font-family: inherit; }
 .spec-head__via { color: var(--amber); font-size: .76rem; }
 .spec-head__tag { color: var(--text-faint); font-size: .73rem; }
 .spec-head__time { margin-left: auto; }
-.spec-title { margin-bottom: 4px; }
-.spec-details {
-  display: grid;
-  gap: 5px;
-  margin-top: 6px;
+.spec-title { margin-bottom: 8px; }
+.spec-compare { margin-top: 8px; }
+.spec-quote {
+  text-decoration: none;
+  color: inherit;
+  transition: background .14s ease, border-color .14s ease;
 }
-.spec-details__ev { font-size: .78rem; }
-.spec-orig {
-  font-size: .8rem;
-  line-height: 1.5;
-  color: var(--text-muted);
+a.spec-quote:hover {
+  background: color-mix(in srgb, var(--surface-muted) 82%, transparent);
 }
-.spec-orig__label {
-  color: var(--text-faint);
-  font-weight: 600;
+a.spec-quote:hover .edge-quote__src-title { color: var(--ember); }
+.spec-quote--ok {
+  border-left-color: var(--signal);
+  background: color-mix(in srgb, var(--signal) 6%, transparent);
 }
+.spec-quote--hot {
+  border-left-color: var(--ember);
+  background: color-mix(in srgb, var(--ember) 6%, transparent);
+}
+.spec-quote__label {
+  color: var(--text);
+  font-weight: 660;
+  font-size: .78rem;
+}
+.spec-quote--ok .spec-quote__label { color: var(--signal); }
+.spec-quote--hot .spec-quote__label { color: var(--ember); }
 .spec-foot {
   display: grid;
   gap: 4px;

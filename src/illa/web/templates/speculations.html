@@ -70,29 +70,57 @@
 
       {% if has_conclusion %}
       <h2 class="dossier__title spec-title">{{ card.verdict_note }}</h2>
-      <div class="spec-details">
+      {% set primary_src = card.sources[0] if card.sources else None %}
+      <div class="stance-stack {% if card.evidence_article_id %}stance-stack--pair{% endif %} spec-compare">
         {% if card.evidence_article_id %}
-        <a class="spec-foot__link spec-details__ev" href="/article/{{ card.evidence_article_id }}?from={{ from_param }}" title="{{ card.evidence_title }}">
-          <span class="spec-foot__src">{{ t.spec_evidence_prefix }}{{ card.evidence_source_name or t.nav_articles }}</span>
-          <span class="spec-foot__title">{{ card.evidence_title or ('#' ~ card.evidence_article_id) }}</span>
+        <a class="edge-quote spec-quote {% if card.status == 'verified' %}spec-quote--ok{% elif card.status == 'refuted' %}spec-quote--hot{% endif %}" href="/article/{{ card.evidence_article_id }}?from={{ from_param }}">
+          <div class="edge-quote__head">
+            <span class="spec-quote__label">{{ t.spec_evidence_prefix }}</span>
+            {% if card.evidence_source_name %}<span class="edge-quote__via">{{ card.evidence_source_name }}</span>{% endif %}
+            {% if card.evidence_effective_at %}<span class="edge-quote__date">{{ card.evidence_effective_at[:10] }}</span>{% endif %}
+          </div>
+          <p class="edge-quote__body">{{ card.evidence_claim_content or card.evidence_title or ('#' ~ card.evidence_article_id) }}</p>
+          {% if card.evidence_title and card.evidence_claim_content %}
+          <div class="edge-quote__foot">
+            <span class="edge-quote__src-title">{{ card.evidence_title }}</span>
+          </div>
+          {% endif %}
         </a>
         {% endif %}
-        <div class="spec-orig">
-          <span class="spec-orig__label">{{ t.spec_orig_prefix }}</span><span class="spec-orig__text">{{ card.prediction }}</span>
+        {% if primary_src %}
+        <a class="edge-quote spec-quote" href="/article/{{ primary_src.article_id }}?from={{ from_param }}">
+        {% else %}
+        <div class="edge-quote spec-quote">
+        {% endif %}
+          <div class="edge-quote__head">
+            <span class="spec-quote__label">{{ t.spec_orig_prefix }}</span>
+            {% if primary_src and primary_src.source_name %}<span class="edge-quote__via">{{ primary_src.source_name }}</span>{% endif %}
+            <span class="edge-quote__date">{{ card.effective_at[:10] }}</span>
+          </div>
+          <p class="edge-quote__body">{{ card.prediction }}</p>
+          {% if primary_src and primary_src.article_title %}
+          <div class="edge-quote__foot">
+            <span class="edge-quote__src-title">{{ primary_src.article_title }}</span>
+          </div>
+          {% endif %}
+        {% if primary_src %}
+        </a>
+        {% else %}
         </div>
+        {% endif %}
       </div>
+      {% if card.sources|length > 1 %}
+      <div class="spec-foot">
+        {% for src in card.sources[1:] %}
+        <a class="spec-foot__link" href="/article/{{ src.article_id }}?from={{ from_param }}" title="{{ src.article_title }}">
+          <span class="spec-foot__src">{{ src.source_name or t.nav_articles }}</span>
+          <span class="spec-foot__title">{{ src.article_title }}</span>
+        </a>
+        {% endfor %}
+      </div>
+      {% endif %}
       {% else %}
       <h2 class="dossier__title spec-title">{{ card.prediction }}</h2>
-      {% if card.evidence_article_id %}
-      <div class="spec-details">
-        <a class="spec-foot__link spec-details__ev" href="/article/{{ card.evidence_article_id }}?from={{ from_param }}" title="{{ card.evidence_title }}">
-          <span class="spec-foot__src">{{ t.spec_evidence_prefix }}{{ card.evidence_source_name or t.nav_articles }}</span>
-          <span class="spec-foot__title">{{ card.evidence_title or ('#' ~ card.evidence_article_id) }}</span>
-        </a>
-      </div>
-      {% endif %}
-      {% endif %}
-
       {% set show_relayers = card.relayers and not (card.relayers|length == 1 and card.sources|length == 1 and card.relayers[0] == card.sources[0].source_name) %}
       {% if card.sources or show_relayers %}
       <div class="spec-foot">
@@ -106,6 +134,7 @@
         <span class="spec-foot__relay">{{ t.spec_relay_chain }}{{ card.relayers | join(' → ') }}</span>
         {% endif %}
       </div>
+      {% endif %}
       {% endif %}
 
       {% if not is_public_mode() %}
