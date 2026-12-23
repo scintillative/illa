@@ -912,6 +912,10 @@ button, input, select { font-family: inherit; }
 .hops-tip { text-decoration: underline dotted; cursor: help; }
 
 /* Speculations Ledger specifics */
+.spec-head {
+  gap: 6px 8px;
+  margin-bottom: 6px;
+}
 .spec-subject {
   display: flex;
   flex-wrap: wrap;
@@ -920,9 +924,23 @@ button, input, select { font-family: inherit; }
   margin-bottom: 6px;
   font-size: .88rem;
 }
-.spec-subject__backer { color: var(--text); font-weight: 660; }
-.spec-head__via { color: var(--amber); font-size: .77rem; }
-.spec-title { margin-bottom: 4px; }
+.spec-subject__backer { color: var(--text); font-size: .88rem; font-weight: 660; }
+.spec-head__via { color: var(--amber); font-size: .76rem; }
+.spec-head__tag { color: var(--text-faint); font-size: .73rem; }
+.spec-head__time { margin-left: auto; }
+.spec-title { margin-bottom: 2px; }
+.spec-verdict {
+  display: grid;
+  gap: 5px;
+  margin-top: 8px;
+  padding: 8px 12px;
+}
+.spec-verdict__note { color: var(--text); line-height: 1.5; }
+.spec-verdict__ev { font-size: .75rem; }
+.dossier--hot .spec-verdict {
+  border-left-color: var(--ember);
+  background: color-mix(in srgb, var(--ember) 7%, transparent);
+}
 .spec-foot {
   display: grid;
   gap: 4px;
