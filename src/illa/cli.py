@@ -54,7 +54,7 @@ def _cmd_run_inner(args: argparse.Namespace) -> None:
     aid_list = _parse_cli_ids(getattr(args, "article_ids", None)) or None
 
     if stage == "plugins":
-        from illa.intel.speculations import run_speculations
+        from illa.intel.speculations import run_speculations, verify_speculations
 
         stats = run_speculations(
             settings,
@@ -67,6 +67,19 @@ def _cmd_run_inner(args: argparse.Namespace) -> None:
             f"[plugins:speculations] 处理 {stats['processed']} 篇, "
             f"抽取 {stats['extracted']} 条, 失败 {stats['failed']} 篇"
         )
+        if settings.has_llm and settings.embed_api_key:
+            vstats = verify_speculations(
+                settings,
+                limit=args.limit if args.limit is not None else settings.speculation_verify_max_specs,
+                workers=args.workers,
+                force=False,
+            )
+            print(
+                f"[plugins:verify] 补向量 {vstats['embedded']} 条, 命中候选 {vstats['candidates']} 组, "
+                f"复核 {vstats['checked']} 组, 自动定态 {vstats['updated']} 条 "
+                f"(应验 {vstats['verified']} / 落空 {vstats['refuted']} / 取消 {vstats['cancelled']}), "
+                f"失败 {vstats['failed']} 组"
+            )
         return
 
     if stage in ("all", "fetch") and not aid_list:
@@ -297,6 +310,7 @@ def _cmd_speculation(args: argparse.Namespace) -> None:
         group_speculation_cards,
         list_speculations,
         set_speculation_verdict,
+        verify_speculations,
     )
 
     settings = load_settings(data_dir=args.data_dir, sources_file=args.sources)
@@ -307,7 +321,7 @@ def _cmd_speculation(args: argparse.Namespace) -> None:
             kind=args.kind,
             status=args.status or "open",
             source_id=args.source or "",
-            limit=args.limit,
+            limit=args.limit if args.limit is not None else 40,
         )
         cards = group_speculation_cards(rows)
         if not cards:
@@ -317,13 +331,18 @@ def _cmd_speculation(args: argparse.Namespace) -> None:
             tag = "实名兜底" if c["accountability_type"] == "named" else f"媒体担保({c['anonymous_source_desc'] or '匿名源'})"
             rel = " -> ".join(c["relayers"]) if c["relayers"] else "一手直发"
             id_str = ",".join(str(x) for x in c["spec_ids"])
+            vtag = ""
+            if c["status"] != "open":
+                vtag = " | 人工锁定" if c.get("locked") else (" | 自动核验" if c.get("verdict_source") == "auto" else "")
             print(
-                f"[#{id_str} | {tag} | {c['kind']} | {c['status']}] "
+                f"[#{id_str} | {tag} | {c['kind']} | {c['status']}{vtag}] "
                 f"{c['backer']} | 转述: {rel} | 窗口: {c['target_timeframe']}"
             )
             print(f"  {c['prediction']}")
             if c.get("verdict_note"):
-                print(f"  核验备注: {c['verdict_note']}")
+                print(f"  核验说明: {c['verdict_note']}")
+            if c.get("evidence_article_id"):
+                print(f"  核验依据: art#{c['evidence_article_id']} {c.get('evidence_title') or ''}")
     elif args.action == "verdict":
         ids = _parse_cli_ids(args.target)
         if not ids or args.status not in ("open", "verified", "refuted", "cancelled"):
@@ -336,6 +355,54 @@ def _cmd_speculation(args: argparse.Namespace) -> None:
             raise SystemExit("用法: illa speculation del <id[,id2...]>")
         n = delete_speculation(settings, ids)
         print(f"[speculation] 已删除 {n} 条记录")
+    elif args.action == "verify":
+        from illa.llm import QuotaExhaustedError
+
+        if args.limit is not None and args.limit < 1:
+            raise SystemExit("--limit 必须 >= 1")
+        if args.workers < 1:
+            raise SystemExit("--workers 必须 >= 1")
+        if args.threshold is not None and not (0.0 < args.threshold <= 1.0):
+            raise SystemExit("--threshold 必须在 (0, 1] 之间")
+        try:
+            vstats = verify_speculations(
+                settings,
+                limit=args.limit,
+                workers=args.workers,
+                sim_threshold=args.threshold,
+                force=args.force,
+                dry_run=args.dry_run,
+            )
+        except QuotaExhaustedError as exc:
+            print(f"[speculation:verify][ABORT] 上游配额已耗尽，已安全熔断: {exc}")
+            return
+        if args.dry_run:
+            print(
+                f"[speculation:verify:dry-run] 补向量 {vstats['embedded']} 条, "
+                f"命中候选 {vstats['candidates']} 组 (展示前 {len(vstats['previews'])} 组)"
+            )
+            for p in vstats["previews"]:
+                print(
+                    f"  [#{','.join(map(str, p['spec_ids']))} | sim={p['top_sim']:.3f} | {p['effective_at'][:10]} | 窗口:{p['target_timeframe']}] "
+                    f"{p['backer']}: {p['prediction']}"
+                )
+                for c in p["candidates"][:3]:
+                    print(
+                        f"    -> (sim={c['similarity']:.3f}, {c['effective_at'][:10]}, art#{c['article_id']}, {c['source_name']}) "
+                        f"《{c['article_title']}》 | {c['content'][:90]}"
+                    )
+        else:
+            print(
+                f"[speculation:verify] 补向量 {vstats['embedded']} 条, 命中候选 {vstats['candidates']} 组, "
+                f"复核 {vstats['checked']} 组, 自动定态 {vstats['updated']} 条 "
+                f"(应验 {vstats['verified']} / 落空 {vstats['refuted']} / 取消 {vstats['cancelled']}), "
+                f"失败 {vstats['failed']} 组"
+            )
+            for p in vstats["previews"]:
+                print(
+                    f"  [#{','.join(map(str, p['spec_ids']))} -> {p['verdict']}] {p['backer']}: {p['prediction']} "
+                    f"(依据 art#{p['evidence_article_id']}: {p['note']})"
+                )
 
 
 def _cmd_prompt(args: argparse.Namespace) -> None:
@@ -435,15 +502,19 @@ def build_parser() -> argparse.ArgumentParser:
     p_ev.add_argument("--workers", type=int, default=3)
     p_ev.set_defaults(func=_cmd_event)
 
-    p_spec = sub.add_parser("speculation", help="预测/承诺/爆料账本查询与人工核验")
-    p_spec.add_argument("action", nargs="?", default="list", choices=["list", "verdict", "del"])
+    p_spec = sub.add_parser("speculation", help="预测/承诺/爆料账本查询与核验")
+    p_spec.add_argument("action", nargs="?", default="list", choices=["list", "verdict", "del", "verify"])
     p_spec.add_argument("target", nargs="?", default=None, help="verdict / del 的记录 ID（支持逗号分隔多 ID）")
     p_spec.add_argument("--accountability", default="all", choices=["all", "named", "anonymous_backed"])
     p_spec.add_argument("--kind", default="all", choices=["all", "forecast", "commitment", "rumor"])
     p_spec.add_argument("--status", default=None, choices=["all", "open", "verified", "refuted", "cancelled"])
     p_spec.add_argument("--source", default=None)
     p_spec.add_argument("--note", default=None, help="人工核验备注（传空串可清空旧备注）")
-    p_spec.add_argument("--limit", type=int, default=40)
+    p_spec.add_argument("--limit", type=int, default=None, help="list 默认 40；verify 默认读取 ILLA_SPECULATION_VERIFY_MAX_SPECS")
+    p_spec.add_argument("--workers", type=int, default=3)
+    p_spec.add_argument("--threshold", type=float, default=None, help="verify 阶段相似度阈值覆盖")
+    p_spec.add_argument("--dry-run", action="store_true", help="verify 阶段仅做向量粗筛预览，不调 LLM")
+    p_spec.add_argument("--force", action="store_true", help="verify 阶段忽略已评缓存重检")
     p_spec.set_defaults(func=_cmd_speculation)
 
     p_web = sub.add_parser("web", help="启动极薄烽火 Web 展示壳")

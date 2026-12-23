@@ -62,6 +62,14 @@
         <span class="badge">{{ label_spec_kind(card.kind, lang) }}</span>
         {% if card.status != 'open' %}
         <span class="badge {% if card.status == 'verified' %}badge--ok{% elif card.status == 'refuted' %}badge--conflict{% endif %}">{{ label_spec_status(card.status, lang) }}</span>
+        {% if card.verdict_source == 'auto' and not card.locked %}
+        <span class="badge">{{ t.spec_verdict_auto }}</span>
+        {% elif card.locked %}
+        <span class="badge">{{ t.spec_verdict_manual }}</span>
+        {% endif %}
+        {% endif %}
+        {% if card.target_timeframe and card.target_timeframe != '未明确' %}
+        <span class="entry__time">{{ t.spec_window }}: {{ card.target_timeframe }}</span>
         {% endif %}
         <span class="entry__time">{{ card.effective_at[:10] }}</span>
       </div>
@@ -75,8 +83,20 @@
 
       <h2 class="dossier__title spec-title">{{ card.prediction }}</h2>
 
-      {% if card.verdict_note %}
-      <div class="dossier__verdict"><strong>{{ t.spec_verdict_note }}</strong><span>{{ card.verdict_note }}</span></div>
+      {% if card.verification_criteria %}
+      <div class="spec-criteria">{{ t.spec_criteria }}{{ card.verification_criteria }}</div>
+      {% endif %}
+
+      {% if card.verdict_note or card.evidence_article_id %}
+      <div class="dossier__verdict">
+        {% if card.verdict_note %}<strong>{{ t.spec_verdict_note }}</strong><span>{{ card.verdict_note }}</span>{% endif %}
+        {% if card.evidence_article_id %}
+        <a class="spec-foot__link" href="/article/{{ card.evidence_article_id }}?from={{ from_param }}" title="{{ card.evidence_title }}">
+          <span class="spec-foot__src">{{ t.spec_evidence_prefix }}{{ card.evidence_source_name or t.nav_articles }}</span>
+          <span class="spec-foot__title">{{ card.evidence_title or ('#' ~ card.evidence_article_id) }}</span>
+        </a>
+        {% endif %}
+      </div>
       {% endif %}
 
       {% if card.sources or card.relayers %}

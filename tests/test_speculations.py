@@ -422,3 +422,273 @@ def test_cost_and_perf_optimizations(tmp_path: Path, monkeypatch) -> None:
     pruned = _prune_context_trees_for_verify("\n".join(lines), meta, {5})
     assert "- id=1 " in pruned and "- id=5 " in pruned
     assert "- id=18 " not in pruned
+
+
+def test_verify_speculations_recall_cache_guards_and_manual_override(tmp_path: Path, monkeypatch) -> None:
+    import numpy as np
+    from dataclasses import replace
+    from illa.intel.speculations import verify_speculations
+
+    s = replace(
+        load_settings(data_dir=tmp_path / "verify_data", sources_file=tmp_path / "sources.yaml"),
+        embed_api_key="test-emb-key",
+        embed_model="test-bge",
+        llm_api_key="test-llm-key",
+        llm_model="test-llm",
+    )
+    fcon = open_facts(s)
+    v_match = np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float16)
+    v_other = np.array([0.0, 1.0, 0.0, 0.0], dtype=np.float16)
+    with fcon:
+        # art 1: 预测原文 (2026-11-25)
+        # art 2: 同日更早文章 (2026-11-20) -> 不应被召回
+        # art 3: 后续实锤报道 (2026-12-16) -> 应被召回
+        # art 4: 后续无关报道 (2026-12-17) -> 向量正交，不应被召回
+        for aid, eff, title, chash in [
+            (1, "2026-11-25T10:00:00Z", "双城论坛计划延后至12月", "h1"),
+            (2, "2026-11-20T10:00:00Z", "早期双城论坛传闻", "h2"),
+            (3, "2026-12-16T10:00:00Z", "双城论坛落幕 上海副市长出席", "h3"),
+            (4, "2026-12-17T10:00:00Z", "国际油价小幅波动", "h4"),
+        ]:
+            fcon.execute(
+                """
+                INSERT INTO ingest_log(article_id, source_id, source_name, publisher_mode, title, article_url, published_at, effective_at, ingest_mode, content_hash, extractor_id, processed_at)
+                VALUES (?, 'zb', '联合早报', 'media_or_aggregator', ?, ?, ?, ?, 'live', ?, 'm', ?)
+                """,
+                (aid, title, f"https://example.com/{aid}", eff, eff, chash, eff),
+            )
+        c1 = fcon.execute(
+            "INSERT INTO claims(article_id, parent_id, path_key, node_code, node_role, is_firsthand, speaker, content, created_at) VALUES (1, NULL, 'p1', '1', 'leaf', 0, '台北市政府', '双城论坛计划12月举行', '2026-11-25T10:00:00Z')"
+        ).lastrowid
+        c2 = fcon.execute(
+            "INSERT INTO claims(article_id, parent_id, path_key, node_code, node_role, is_firsthand, speaker, content, created_at) VALUES (2, NULL, 'p2', '1', 'leaf', 0, '媒体', '早先讨论双城论坛', '2026-11-20T10:00:00Z')"
+        ).lastrowid
+        c3 = fcon.execute(
+            "INSERT INTO claims(article_id, parent_id, path_key, node_code, node_role, is_firsthand, speaker, content, created_at) VALUES (3, NULL, 'p3', '1', 'leaf', 0, '联合早报', '上海副市长卢山率团出席双城论坛并落幕', '2026-12-16T10:00:00Z')"
+        ).lastrowid
+        c4 = fcon.execute(
+            "INSERT INTO claims(article_id, parent_id, path_key, node_code, node_role, is_firsthand, speaker, content, created_at) VALUES (4, NULL, 'p4', '1', 'leaf', 0, '路透社', '国际油价小幅波动', '2026-12-17T10:00:00Z')"
+        ).lastrowid
+        for cid, aid, eff, vec in [
+            (c1, 1, "2026-11-25T10:00:00Z", v_match),
+            (c2, 2, "2026-11-20T10:00:00Z", v_match),
+            (c3, 3, "2026-12-16T10:00:00Z", v_match),
+            (c4, 4, "2026-12-17T10:00:00Z", v_other),
+        ]:
+            fcon.execute(
+                "INSERT INTO claim_embeddings(claim_id, article_id, effective_at, model_id, vec) VALUES (?, ?, ?, 'test-bge', ?)",
+                (cid, aid, eff, vec.tobytes()),
+            )
+        spec1 = fcon.execute(
+            """
+            INSERT INTO claim_speculations(article_id, spec_key, accountability_type, backer, anonymous_source_desc, relayers_json, kind, prediction, target_timeframe, verification_criteria, quote, status, locked, effective_at, created_at, updated_at)
+            VALUES (1, 'sk_forum', 'named', '台北市政府', '', '["联合早报"]', 'commitment', '双城论坛将延后至12月举行', '2026年12月', '12月是否实际举办', '延后至12月举行', 'open', 0, '2026-11-25T10:00:00Z', '2026-11-25T10:00:00Z', '2026-11-25T10:00:00Z')
+            """
+        ).lastrowid
+        spec2 = fcon.execute(
+            """
+            INSERT INTO claim_speculations(article_id, spec_key, accountability_type, backer, anonymous_source_desc, relayers_json, kind, prediction, target_timeframe, verification_criteria, quote, status, locked, effective_at, created_at, updated_at)
+            VALUES (1, 'sk_locked', 'named', '人工锁定主体', '', '[]', 'forecast', '一条已被人工锁定的预测', '2026年12月', '标准', '原文', 'open', 1, '2026-11-25T10:00:00Z', '2026-11-25T10:00:00Z', '2026-11-25T10:00:00Z')
+            """
+        ).lastrowid
+    fcon.close()
+
+    monkeypatch.setattr(
+        "illa.llm.embed_texts",
+        lambda settings, texts: [v_match for _ in texts],
+    )
+
+    # 1. dry_run 只补向量与粗筛，不调 LLM、不改状态
+    dry = verify_speculations(s, workers=1, dry_run=True)
+    assert dry["embedded"] == 1  # spec2 已 locked=1 不进入自动池
+    assert dry["candidates"] == 1
+    assert len(dry["previews"]) == 1
+    # 严禁自证 (art 1) 与倒灌历史 (art 2)，只召回 art 3
+    assert [c["article_id"] for c in dry["previews"][0]["candidates"]] == [3]
+
+    # 2. 低/中置信度或幻觉 ID 拦截：保持 open 并写入已评缓存，二次运行零 LLM 调用
+    llm_calls = {"n": 0}
+
+    def fake_judge_low(settings, messages, **kwargs):
+        llm_calls["n"] += 1
+        return {
+            "verdict": "verified",
+            "confidence": "medium",
+            "evidence_claim_id": c3,
+            "evidence_article_id": 3,
+            "note": "不够确定",
+        }, {}
+
+    monkeypatch.setattr("illa.llm.chat_json", fake_judge_low)
+    st_mid = verify_speculations(s, workers=1)
+    assert st_mid["checked"] == 1 and st_mid["updated"] == 0
+    assert llm_calls["n"] == 1
+
+    # 二次运行命中 speculation_evaluated 缓存，不再调 LLM
+    st_cached = verify_speculations(s, workers=1)
+    assert st_cached["candidates"] == 0 and st_cached["checked"] == 0
+    assert llm_calls["n"] == 1
+
+    # 3. force=True + 高置信度：自动定态 verified、verdict_source='auto'、locked=0，附带证据文章
+    def fake_judge_high(settings, messages, **kwargs):
+        llm_calls["n"] += 1
+        return {
+            "verdict": "verified",
+            "confidence": "high",
+            "evidence_claim_id": c3,
+            "evidence_article_id": 999999,  # 故意错填，代码应以 claim_id 对应的真实 article_id=3 为准
+            "note": "联合早报12月16日报道双城论坛已落幕",
+        }, {}
+
+    monkeypatch.setattr("illa.llm.chat_json", fake_judge_high)
+    st_ok = verify_speculations(s, workers=1, force=True)
+    assert st_ok["checked"] == 1 and st_ok["updated"] == 1 and st_ok["verified"] == 1
+
+    rows = list_speculations(s, status="verified")
+    assert len(rows) == 1
+    r = rows[0]
+    assert r["id"] == spec1
+    assert r["verdict_source"] == "auto"
+    assert r["locked"] == 0
+    assert r["evidence_article_id"] == 3
+    assert r["evidence_claim_id"] == c3
+    assert r["evidence_title"] == "双城论坛落幕 上海副市长出席"
+
+    # 4. 人工覆盖并锁定后，verdict_source 变为 manual、locked=1，且旧自动 evidence 字段被清空
+    assert set_speculation_verdict(s, [spec1], status="refuted", note="人工复核认为不算完全兑现") == 1
+    refuted = list_speculations(s, status="refuted")[0]
+    assert refuted["verdict_source"] == "manual" and refuted["locked"] == 1
+    assert refuted["evidence_article_id"] is None and refuted["evidence_claim_id"] is None
+    assert spec2 > 0
+
+
+def test_verify_speculations_hardening_guards(tmp_path: Path, monkeypatch) -> None:
+    """覆盖：primary_id 漂移防缓存穿透与重算向量、双路召回穿透预告、bool/字符串/幻觉ID拦截、并发删除防外键崩溃、快捷按钮清旧自动备注。"""
+    import numpy as np
+    from dataclasses import replace
+    from illa.intel.speculations import _judge_speculation_card, verify_speculations
+
+    s = replace(
+        load_settings(data_dir=tmp_path / "hard_data", sources_file=tmp_path / "sources.yaml"),
+        embed_api_key="test-emb-key",
+        embed_model="test-bge",
+        llm_api_key="test-llm-key",
+        llm_model="test-llm",
+    )
+    fcon = open_facts(s)
+    v_spec = np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float16)
+    v_teaser = np.array([0.99, 0.14, 0.0, 0.0], dtype=np.float16)  # ~0.99 复读机预告
+    v_result = np.array([0.75, 0.66, 0.0, 0.0], dtype=np.float16)  # ~0.75 最新结果报道
+    with fcon:
+        for aid, eff, title in [
+            (1, "2026-11-25T00:00:00Z", "预测首发"),
+            (2, "2026-11-28T00:00:00Z", "预测二次转述"),
+            (10, "2026-12-01T00:00:00Z", "预告复读1"),
+            (11, "2026-12-02T00:00:00Z", "预告复读2"),
+            (12, "2026-12-03T00:00:00Z", "预告复读3"),
+            (20, "2026-12-22T00:00:00Z", "最终结果落地报道"),
+        ]:
+            fcon.execute(
+                """
+                INSERT INTO ingest_log(article_id, source_id, source_name, publisher_mode, title, article_url, published_at, effective_at, ingest_mode, content_hash, extractor_id, processed_at)
+                VALUES (?, 'zb', '联合早报', 'media_or_aggregator', ?, ?, ?, ?, 'live', ?, 'm', ?)
+                """,
+                (aid, title, f"https://example.com/{aid}", eff, eff, f"h{aid}", eff),
+            )
+        for aid, eff, vec, txt in [
+            (10, "2026-12-01T00:00:00Z", v_teaser, "预告1：将于12月下旬访京"),
+            (11, "2026-12-02T00:00:00Z", v_teaser, "预告2：将于12月下旬访京"),
+            (12, "2026-12-03T00:00:00Z", v_teaser, "预告3：将于12月下旬访京"),
+            (20, "2026-12-22T00:00:00Z", v_result, "结果：高层正式会见代表团"),
+        ]:
+            cid = fcon.execute(
+                "INSERT INTO claims(article_id, parent_id, path_key, node_code, node_role, is_firsthand, speaker, content, created_at) VALUES (?, NULL, ?, '1', 'leaf', 0, '联合早报', ?, ?)",
+                (aid, f"p{aid}", txt, eff),
+            ).lastrowid
+            fcon.execute(
+                "INSERT INTO claim_embeddings(claim_id, article_id, effective_at, model_id, vec) VALUES (?, ?, ?, 'test-bge', ?)",
+                (cid, aid, eff, vec.tobytes()),
+            )
+        spec_old = fcon.execute(
+            """
+            INSERT INTO claim_speculations(article_id, spec_key, accountability_type, backer, anonymous_source_desc, relayers_json, kind, prediction, target_timeframe, verification_criteria, quote, status, locked, effective_at, created_at, updated_at)
+            VALUES (1, 'sk_visit', 'named', '关经联', '', '["联合早报"]', 'commitment', '代表团将于12月下旬访问北京并会见高官', '2026-12', '是否会见高官', '访京', 'open', 0, '2026-11-25T00:00:00Z', '2026-11-25T00:00:00Z', '2026-11-25T00:00:00Z')
+            """
+        ).lastrowid
+    fcon.close()
+
+    emb_calls = {"n": 0}
+
+    def fake_embed(settings, texts):
+        emb_calls["n"] += len(texts)
+        return [v_spec for _ in texts]
+
+    monkeypatch.setattr("illa.llm.embed_texts", fake_embed)
+
+    # 1. 双路召回（top_k=2）：1 条最新优先（必中 art#20 结果报道）+ 1 条相似度优先（预告），不被 3 篇 0.99 预告挤掉
+    dry = verify_speculations(s, workers=1, sim_threshold=0.65, top_k=2, dry_run=True)
+    assert emb_calls["n"] == 1
+    cand_aids = [c["article_id"] for c in dry["previews"][0]["candidates"]]
+    assert 20 in cand_aids
+
+    # 2. 跑一轮判定为 open 写入缓存后，新增转述文章导致 primary_id 漂移，不得重复算向量或缓存穿透
+    llm_calls = {"n": 0}
+    monkeypatch.setattr(
+        "illa.llm.chat_json",
+        lambda settings, messages, **kwargs: (
+            llm_calls.__setitem__("n", llm_calls["n"] + 1)
+            or {"verdict": "open", "confidence": "low", "evidence_claim_id": None, "evidence_article_id": None, "note": ""},
+            {},
+        ),
+    )
+    st1 = verify_speculations(s, workers=1, sim_threshold=0.65, top_k=10)
+    assert st1["checked"] == 1 and llm_calls["n"] == 1
+
+    fcon = open_facts(s)
+    with fcon:
+        fcon.execute(
+            """
+            INSERT INTO claim_speculations(article_id, spec_key, accountability_type, backer, anonymous_source_desc, relayers_json, kind, prediction, target_timeframe, verification_criteria, quote, status, locked, effective_at, created_at, updated_at)
+            VALUES (2, 'sk_visit', 'named', '关经联', '', '["联合早报"]', 'commitment', '代表团将于12月下旬访问北京并会见高官', '2026-12', '是否会见高官', '访京', 'open', 0, '2026-11-28T00:00:00Z', '2026-11-28T00:00:00Z', '2026-11-28T00:00:00Z')
+            """
+        )
+    fcon.close()
+    st2 = verify_speculations(s, workers=1, sim_threshold=0.65, top_k=10)
+    assert st2["embedded"] == 0 and st2["candidates"] == 0 and llm_calls["n"] == 1
+
+    # 3. ID 校验边界：bool 拒绝、字符串数字兼容、claim_id 幻觉不降级信任 article_id
+    cands_mock = [
+        {"claim_id": 1, "article_id": 20, "similarity": 0.8, "effective_at": "2026-12-22T00:00:00Z", "source_name": "早报", "publisher_mode": "media_or_aggregator", "is_firsthand": 0, "article_title": "T", "speaker": "S", "content": "C"}
+    ]
+    card_mock = {"backer": "关经联", "accountability_type": "named", "kind": "commitment", "effective_at": "2026-11-25T00:00:00Z", "target_timeframe": "2026-12", "prediction": "P", "verification_criteria": "V", "sources": []}
+    # bool True 不得被当成 int 1
+    monkeypatch.setattr("illa.llm.chat_json", lambda *a, **kw: ({"verdict": "verified", "confidence": "high", "evidence_claim_id": True, "evidence_article_id": 20, "note": "x"}, {}))
+    assert _judge_speculation_card(s, card_mock, cands_mock)["verdict"] == "open"
+    # 幻觉 claim_id 不得降级信任 article_id=20
+    monkeypatch.setattr("illa.llm.chat_json", lambda *a, **kw: ({"verdict": "verified", "confidence": "high", "evidence_claim_id": 99999, "evidence_article_id": 20, "note": "x"}, {}))
+    assert _judge_speculation_card(s, card_mock, cands_mock)["verdict"] == "open"
+    # 字符串数字 "1" 应正常解析放行
+    monkeypatch.setattr("illa.llm.chat_json", lambda *a, **kw: ({"verdict": "verified", "confidence": "high", "evidence_claim_id": "1", "evidence_article_id": "20", "note": "已会见"}, {}))
+    res_str = _judge_speculation_card(s, card_mock, cands_mock)
+    assert res_str["verdict"] == "verified" and res_str["evidence_claim_id"] == 1 and res_str["evidence_article_id"] == 20
+
+    # 4. 快捷按钮改判不同状态时清空旧自动 verdict_note 与 evidence
+    fcon = open_facts(s)
+    with fcon:
+        fcon.execute(
+            "UPDATE claim_speculations SET status='verified', verdict_source='auto', verdict_note='自动应验备注', evidence_article_id=20, locked=0 WHERE id=?",
+            (spec_old,),
+        )
+    fcon.close()
+    assert set_speculation_verdict(s, [spec_old], status="refuted", note=None) == 1
+    row_ref = [r for r in list_speculations(s, status="refuted") if r["id"] == spec_old][0]
+    assert row_ref["verdict_note"] is None and row_ref["evidence_article_id"] is None and row_ref["locked"] == 1
+
+    # 5. 并发删除预测不触发外键 IntegrityError
+    def fake_judge_with_concurrent_delete(settings, messages, **kwargs):
+        delete_speculation(s, [spec_old + 1])  # LLM 运行期间并发删除剩余 open 预测
+        return {"verdict": "verified", "confidence": "high", "evidence_claim_id": 1, "evidence_article_id": 20, "note": "x"}, {}
+
+    monkeypatch.setattr("illa.llm.chat_json", fake_judge_with_concurrent_delete)
+    # 不会抛出 sqlite3.IntegrityError
+    verify_speculations(s, workers=1, sim_threshold=0.65, top_k=10, force=True)

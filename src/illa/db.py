@@ -360,6 +360,9 @@ CREATE TABLE IF NOT EXISTS claim_speculations (
     quote                 TEXT NOT NULL DEFAULT '',
     status                TEXT NOT NULL DEFAULT 'open',
     verdict_note          TEXT,
+    verdict_source        TEXT NOT NULL DEFAULT '',
+    evidence_article_id   INTEGER REFERENCES ingest_log(article_id) ON DELETE SET NULL,
+    evidence_claim_id     INTEGER REFERENCES claims(id) ON DELETE SET NULL,
     locked                INTEGER NOT NULL DEFAULT 0,
     effective_at          TEXT NOT NULL,
     created_at            TEXT NOT NULL,
@@ -370,6 +373,23 @@ CREATE INDEX IF NOT EXISTS idx_spec_type_eff ON claim_speculations(accountabilit
 CREATE INDEX IF NOT EXISTS idx_spec_status_eff ON claim_speculations(status, effective_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS idx_spec_backer ON claim_speculations(backer);
 CREATE INDEX IF NOT EXISTS idx_spec_key ON claim_speculations(spec_key);
+
+CREATE TABLE IF NOT EXISTS speculation_embeddings (
+    spec_id    INTEGER PRIMARY KEY REFERENCES claim_speculations(id) ON DELETE CASCADE,
+    model_id   TEXT NOT NULL,
+    vec        BLOB NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_spec_emb_model ON speculation_embeddings(model_id);
+
+CREATE TABLE IF NOT EXISTS speculation_evaluated (
+    spec_id      INTEGER NOT NULL REFERENCES claim_speculations(id) ON DELETE CASCADE,
+    article_id   INTEGER NOT NULL REFERENCES ingest_log(article_id) ON DELETE CASCADE,
+    content_hash TEXT NOT NULL,
+    evaluated_at TEXT NOT NULL,
+    PRIMARY KEY(spec_id, article_id)
+);
+CREATE INDEX IF NOT EXISTS idx_spec_eval_art ON speculation_evaluated(article_id);
 """
 
 
@@ -445,6 +465,19 @@ def init_facts_db(settings: Settings) -> sqlite3.Connection:
             except sqlite3.OperationalError as exc:
                 if "duplicate column name" not in str(exc).lower():
                     raise
+        sp_cols = {str(r["name"]) for r in con.execute("PRAGMA table_info(claim_speculations)").fetchall()}
+        for col_name, col_ddl in (
+            ("verdict_source", "TEXT NOT NULL DEFAULT ''"),
+            ("evidence_article_id", "INTEGER REFERENCES ingest_log(article_id) ON DELETE SET NULL"),
+            ("evidence_claim_id", "INTEGER REFERENCES claims(id) ON DELETE SET NULL"),
+        ):
+            if col_name not in sp_cols:
+                try:
+                    with con:
+                        con.execute(f"ALTER TABLE claim_speculations ADD COLUMN {col_name} {col_ddl}")
+                except sqlite3.OperationalError as exc:
+                    if "duplicate column name" not in str(exc).lower():
+                        raise
         with _SCHEMA_INIT_LOCK:
             _INITIALIZED_DBS.add(("facts", str(settings.facts_db.resolve())))
         return con

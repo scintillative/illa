@@ -63,6 +63,10 @@ class Settings:
     summary_chunk_chars: int = 24000
     extract_chunk_chars: int = 28000
     speculation_chunk_chars: int = 12000
+    speculation_verify_sim_threshold: float = 0.65
+    speculation_verify_top_k: int = 10
+    speculation_verify_max_specs: int = 40
+    speculation_verify_model: str = ""
     extract_window_days: int = 30
     correlate_recent_days: int = 30
     correlate_window_days: int = 14
@@ -287,6 +291,10 @@ def load_settings(*, data_dir: str | Path | None = None, sources_file: str | Pat
         summary_chunk_chars=_pos_int("ILLA_SUMMARY_CHUNK_CHARS", 24000, min_val=1000),
         extract_chunk_chars=_pos_int("ILLA_EXTRACT_CHUNK_CHARS", 28000, min_val=2000),
         speculation_chunk_chars=_pos_int("ILLA_SPECULATION_CHUNK_CHARS", 12000, min_val=1000),
+        speculation_verify_sim_threshold=min(1.0, _pos_float("ILLA_SPECULATION_VERIFY_SIM_THRESHOLD", 0.65)),
+        speculation_verify_top_k=_pos_int("ILLA_SPECULATION_VERIFY_TOP_K", 10, min_val=1),
+        speculation_verify_max_specs=_pos_int("ILLA_SPECULATION_VERIFY_MAX_SPECS", 40, min_val=1),
+        speculation_verify_model=_opt("ILLA_SPECULATION_VERIFY_MODEL") or "",
         extract_window_days=_nonneg_int("ILLA_EXTRACT_WINDOW_DAYS", 30),
         correlate_recent_days=_nonneg_int("ILLA_CORRELATE_RECENT_DAYS", 30),
         correlate_window_days=_pos_int("ILLA_CORRELATE_WINDOW_DAYS", 14, min_val=1),
