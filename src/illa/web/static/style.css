@@ -928,18 +928,21 @@ button, input, select { font-family: inherit; }
 .spec-head__via { color: var(--amber); font-size: .76rem; }
 .spec-head__tag { color: var(--text-faint); font-size: .73rem; }
 .spec-head__time { margin-left: auto; }
-.spec-title { margin-bottom: 2px; }
-.spec-verdict {
+.spec-title { margin-bottom: 4px; }
+.spec-details {
   display: grid;
   gap: 5px;
-  margin-top: 8px;
-  padding: 8px 12px;
+  margin-top: 6px;
 }
-.spec-verdict__note { color: var(--text); line-height: 1.5; }
-.spec-verdict__ev { font-size: .75rem; }
-.dossier--hot .spec-verdict {
-  border-left-color: var(--ember);
-  background: color-mix(in srgb, var(--ember) 7%, transparent);
+.spec-details__ev { font-size: .78rem; }
+.spec-orig {
+  font-size: .8rem;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+.spec-orig__label {
+  color: var(--text-faint);
+  font-weight: 600;
 }
 .spec-foot {
   display: grid;

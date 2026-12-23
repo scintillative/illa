@@ -31,5 +31,5 @@
   "confidence": "high" | "medium" | "low",
   "evidence_claim_id": 整数（必须严格来自输入候选列表中的 claim_id；若 verdict 为 open 则填 null）,
   "evidence_article_id": 整数（必须严格对应所选 evidence_claim_id 所属的 article_id；若 verdict 为 open 则填 null）,
-  "note": "一句话中文核验说明（不超过120字，写明谁在何时公布/发生了什么结果；若为 open 可留空或简述原因）"
+  "note": "一句精炼直白的结果结论（不超过80字，将作为卡片主标题展示，直接点明实际发生了什么以及为何应验/落空/取消；若为 open 可留空或简述原因）"
 }
