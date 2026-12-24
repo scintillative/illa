@@ -167,7 +167,8 @@ def query_sidebar(settings: Settings, *, con: sqlite3.Connection | None = None) 
                 """
             ).fetchall()
         ]
-        fetched = [str(s["last_fetched_at"]) for s in srcs if s["last_fetched_at"]]
+        current = [s for s in srcs if s["status"] != "archived"]
+        fetched = [str(s["last_fetched_at"]) for s in current if s["last_fetched_at"]]
         ev_cnt = 0
         cf_cnt = 0
         sp_cnt = 0
@@ -191,7 +192,7 @@ def query_sidebar(settings: Settings, *, con: sqlite3.Connection | None = None) 
                 "starred": int(c_row["starred"] or 0),
             },
             "sources": srcs,
-            "feed_count": len(srcs),
+            "feed_count": len(current),
             "last_fetched_at": max(fetched) if fetched else None,
             "ai": {
                 "pending": int(c_row["ai_pending"] or 0),

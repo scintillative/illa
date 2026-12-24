@@ -8,19 +8,21 @@
   {{ t.back_to_settings }}
 </a>
 
+{% set current = feeds | rejectattr('status', 'equalto', 'archived') | list %}
+{% set archived = feeds | selectattr('status', 'equalto', 'archived') | list %}
 <header class="page-head">
   <div class="page-head__title">
     <h1>{{ t.nav_feeds }}</h1>
   </div>
   <div class="page-head__tools">
-    <span class="page-head__stat">{{ t.feeds_count_prefix }}<strong>{{ feeds|length }}</strong>{{ t.feeds_count_suffix }}</span>
+    <span class="page-head__stat">{{ t.feeds_count_prefix }}<strong>{{ current|length }}</strong>{{ t.feeds_count_suffix }}</span>
   </div>
 </header>
 
 <p class="feeds-hint">{{ t.feeds_visibility_hint }}</p>
 
 <div class="source-list">
-  {% for f in feeds %}
+  {% for f in current %}
   {% set is_shown = f.show_in_feed|default(1) != 0 %}
   <article class="source-card {% if not is_shown %}source-card--hidden{% endif %}">
     <div class="source-card__identity">
@@ -62,4 +64,23 @@
   </div>
   {% endfor %}
 </div>
+{% if archived %}
+<details class="feed-archive">
+  <summary>{{ t.feeds_archived | default('Archived' if lang == 'en' else '已归档') }} · {{ archived|length }}</summary>
+  <div class="source-list">
+    {% for f in archived %}
+    <article class="source-card">
+      <div class="source-card__identity">
+        <span class="favicon favicon--large" style="--source-color:{{ favicon_color(f.name) }};">{{ favicon_letter(f.name) }}</span>
+        <h2><a class="source-card__title" href="/source/{{ f.id | urlencode }}">{{ f.name }}</a></h2>
+      </div>
+      <div class="source-card__stats">
+        <span><small>{{ t.feeds_col_count }}</small><strong>{{ f.article_count }}</strong></span>
+        <span><small>{{ t.feeds_col_sync }}</small><strong>{{ humanize_time(f.last_fetched_at) if f.last_fetched_at else t.feeds_never }}</strong></span>
+      </div>
+    </article>
+    {% endfor %}
+  </div>
+</details>
+{% endif %}
 {% endblock %}

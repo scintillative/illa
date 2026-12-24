@@ -277,6 +277,22 @@ def test_web_thin_shell(tmp_path: Path, monkeypatch) -> None:
     assert client.get("/api/articles").json()["count"] == 1
     assert client.get("/api/articles?unread=1").json()["count"] == 0  # art 42 已被标记已读
     assert client.get("/api/articles?unread=0").json()["count"] == 1
+
+    # 退订后保留历史入口，不占订阅数量或侧栏，也不再提供阅读开关。
+    from illa.web.queries import invalidate_sidebar_cache
+    assert 'class="feed-archive"' not in client.get("/feeds").text
+    ccon = open_content(s)
+    with ccon:
+        ccon.execute("UPDATE sources SET status='archived' WHERE id='go_blog'")
+    ccon.close()
+    invalidate_sidebar_cache(s)
+    archived = client.get("/feeds")
+    assert archived.context["feed_count"] == 0
+    before, details = archived.text.split('<details class="feed-archive">')
+    assert 'href="/source/go_blog"' not in before
+    assert 'href="/source/go_blog"' in details and '已归档 · 1' in details
+    assert '/feeds/go_blog/toggle-visibility' not in archived.text
+    assert 'Go 1.25 Release' in client.get('/source/go_blog').text
     # 纵深防御：HTML 带严苛 CSP，单引号图片被代理，重依赖未泄露
     assert "script-src 'self'" in r_art.headers.get("content-security-policy", "")
     assert "unsafe-inline" not in r_art.headers.get("content-security-policy", "").split("script-src")[1].split(";")[0]

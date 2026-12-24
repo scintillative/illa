@@ -14,7 +14,7 @@
 <link rel="icon" type="image/svg+xml" href="/static/icon.svg">
 <title>{% block title %}{{ t.brand }}{% endblock %}</title>
 <script src="/static/theme-init.js?v=23"></script>
-<link rel="stylesheet" href="/static/style.css?v=28">
+<link rel="stylesheet" href="/static/style.css?v=29">
 </head>
 <body data-view="{{ view|default('') }}">
 <a class="skip-link" href="#main-content">{{ t.skip_to_main }}</a>
@@ -69,7 +69,7 @@
       </a>
     </nav>
 
-    {% set visible_sources = sources | selectattr('show_in_feed', 'ne', 0) | list if sources else [] %}
+    {% set visible_sources = sources | rejectattr('status', 'equalto', 'archived') | selectattr('show_in_feed', 'ne', 0) | list if sources else [] %}
     {% if visible_sources %}
     <nav class="nav-group nav-group--sources" aria-label="{{ t.nav_sources }}">
       <span class="nav-label">{{ t.nav_sources }} · {{ visible_sources|length }}</span>

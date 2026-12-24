@@ -1216,6 +1216,9 @@ a.spec-quote:hover .edge-quote__src-title { color: var(--ember); }
   line-height: 1.55;
 }
 .source-list { display: flex; flex-direction: column; }
+.feed-archive { margin-top: 24px; border-top: 1px solid var(--line); }
+.feed-archive > summary { cursor: pointer; padding: 16px 0; color: var(--text-muted); font-size: .9rem; }
+.feed-archive > summary:hover, .feed-archive[open] > summary { color: var(--ember); }
 .source-card {
   display: grid;
   grid-template-columns: minmax(200px, 1fr) auto;
